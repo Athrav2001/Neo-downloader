@@ -205,11 +205,10 @@ class NDMWebViewClient(
             val requestUrlString = request.url.toString()
             val pageUrlFromHeaders = request.requestHeaders["Referer"]
                 ?: (view as? NDMWebView)?.openedBy
-            val isExplicitAd = isExplicitAdRequest(requestUrlString)
-            if (!isExplicitAd && isCriticalBrowsingRequest(requestUrlString, pageUrlFromHeaders)) {
+            if (isCriticalBrowsingRequest(requestUrlString, pageUrlFromHeaders)) {
                 return super.shouldInterceptRequest(view, request)
             }
-            val shouldBlock = isExplicitAd || adBlocker.shouldBlock(
+            val shouldBlock = adBlocker.shouldBlock(
                 requestUrl = requestUrlString,
                 pageUrl = pageUrlFromHeaders,
                 isMainFrame = request.isForMainFrame,
@@ -243,20 +242,6 @@ class NDMWebViewClient(
             }
         }
         return super.shouldInterceptRequest(view, request)
-    }
-
-    private fun isExplicitAdRequest(requestUrl: String): Boolean {
-        val lower = requestUrl.lowercase(java.util.Locale.US)
-        return "/pagead/" in lower ||
-            "/api/stats/ads" in lower ||
-            "/ptracking" in lower ||
-            "/youtubei/v1/player/ad_break" in lower ||
-            "/get_midroll_info" in lower ||
-            "/pcs/activeview" in lower ||
-            "adservice.google." in lower ||
-            "doubleclick.net" in lower ||
-            "googlesyndication.com" in lower ||
-            "googleadservices.com" in lower
     }
 
     private fun isCriticalBrowsingRequest(
