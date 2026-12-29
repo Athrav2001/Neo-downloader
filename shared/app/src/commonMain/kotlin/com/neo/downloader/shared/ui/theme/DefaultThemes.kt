@@ -2,56 +2,56 @@ package com.neo.downloader.shared.ui.theme
 
 import androidx.compose.ui.graphics.Color
 import com.neo.downloader.shared.util.ui.MyColors
+import com.neo.downloader.shared.util.ui.theme.NeoDesignTokens
 
 object DefaultThemes {
     val dark = MyColors(
         id = "dark",
-        name = "Amoled Neon",
-        primary = Color(0xFFD154FF),
-        primaryVariant = Color(0xFFB84CFF),
-        onPrimary = Color(0xFFFFFFFF),
-        secondary = Color(0xFF7A5CFF),
-        secondaryVariant = Color(0xFF9A7DFF),
+        name = "Neo Midnight",
+        primary = NeoDesignTokens.DarkPalette.accentCyan,
+        primaryVariant = Color(0xFF00B4D8),
+        onPrimary = Color(0xFF06131A),
+        secondary = NeoDesignTokens.DarkPalette.accentViolet,
+        secondaryVariant = Color(0xFFA78BFA),
         onSecondary = Color(0xFFFFFFFF),
-        background = Color(0xFF000000),
-        onBackground = Color(0xFFF2F2F2),
-        surface = Color(0xFF0F0A14),
-        onSurface = Color(0xFFECE7F6),
-        error = Color(0xFFEA4C3C),
-        onError = Color(0xFFFFFFFF),
-        success = Color(0xFF45B36B),
-        onSuccess = Color(0xFFFFFFFF),
-        warning = Color(0xFFF6C244),
-        onWarning = Color(0xFF141414),
-        info = Color(0xFF41B8FF),
-        onInfo = Color(0xFF111111),
-        isLight = false
+        background = NeoDesignTokens.DarkPalette.background,
+        onBackground = NeoDesignTokens.DarkPalette.onBackground,
+        surface = NeoDesignTokens.DarkPalette.surface,
+        onSurface = NeoDesignTokens.DarkPalette.onSurface,
+        error = Color(0xFFF87171),
+        onError = Color(0xFF1A0707),
+        success = Color(0xFF34D399),
+        onSuccess = Color(0xFF052016),
+        warning = Color(0xFFFBBF24),
+        onWarning = Color(0xFF1A1302),
+        info = Color(0xFF38BDF8),
+        onInfo = Color(0xFF061824),
+        isLight = false,
     )
 
     val light = MyColors(
         id = "light",
-        name = "Light Mono",
-        primary = Color(0xFF111111),
-        primaryVariant = Color(0xFF000000),
+        name = "Neo Daylight",
+        primary = NeoDesignTokens.LightPalette.accentCyan,
+        primaryVariant = Color(0xFF005F7F),
         onPrimary = Color(0xFFFFFFFF),
-        secondary = Color(0xFF2A2A2A),
-        secondaryVariant = Color(0xFF3A3A3A),
+        secondary = NeoDesignTokens.LightPalette.accentViolet,
+        secondaryVariant = Color(0xFF5B21B6),
         onSecondary = Color(0xFFFFFFFF),
-        background = Color(0xFFFFFFFF),
-        onBackground = Color(0xFF121212),
-        surface = Color(0xFFF6F6F8),
-        onSurface = Color(0xFF1A1A1A),
-        error = Color(0xFFEA4C3C),
+        background = NeoDesignTokens.LightPalette.background,
+        onBackground = NeoDesignTokens.LightPalette.onBackground,
+        surface = NeoDesignTokens.LightPalette.surface,
+        onSurface = NeoDesignTokens.LightPalette.onSurface,
+        error = Color(0xFFDC2626),
         onError = Color(0xFFFFFFFF),
-        success = Color(0xFF45B36B),
+        success = Color(0xFF059669),
         onSuccess = Color(0xFFFFFFFF),
-        warning = Color(0xFFF6C244),
-        onWarning = Color(0xFF111111),
-        info = Color(0xFF2677D9),
+        warning = Color(0xFFD97706),
+        onWarning = Color(0xFFFFFFFF),
+        info = Color(0xFF0284C7),
         onInfo = Color(0xFFFFFFFF),
-        isLight = true
+        isLight = true,
     )
-
 
     fun getAll(): List<MyColors> {
         return listOf(
