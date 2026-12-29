@@ -63,6 +63,28 @@ object YtDlpRuntime {
             return@withLock false
         }
     }
+
+    suspend fun repairCorruptedBinary(context: Context): Unit = withContext(Dispatchers.IO) {
+        val appContext = context.applicationContext
+        mutex.withLock {
+            runCatching {
+                val ytDlpDir = File(appContext.noBackupFilesDir, "youtubedl-android/yt-dlp")
+                if (ytDlpDir.exists()) {
+                    ytDlpDir.deleteRecursively()
+                }
+            }
+            runCatching {
+                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_LAST_UPDATE_MS)
+                    .apply()
+            }
+            initialized = false
+            updateCheckedThisSession = false
+            YoutubeDL.getInstance().init(appContext)
+            initialized = true
+        }
+    }
 }
 
 /**

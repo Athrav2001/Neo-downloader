@@ -61,10 +61,6 @@ class YtDlpLinkExtractor(
         if (!initialized) {
             onStatus("Preparing yt-dlp engine (first run)...")
             ensureInitialized()
-            // Run update check asynchronously so it never stalls link extraction for 20-30s.
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
-            }
         }
         onStatus("Extracting direct links with yt-dlp...")
 
@@ -97,12 +93,35 @@ class YtDlpLinkExtractor(
                 return YoutubeDL.getInstance().execute(request, processId, null)
             }
 
+            suspend fun runWithAutoRepair(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
+                return try {
+                    executeExtract(useCookies)
+                } catch (e: Exception) {
+                    val msg = e.message.orEmpty()
+                    if ("ZipImportError" in msg || "bad local file header" in msg) {
+                        onStatus("Repairing yt-dlp engine...")
+                        YtDlpRuntime.repairCorruptedBinary(context)
+                        initialized = true
+                        executeExtract(useCookies)
+                    } else {
+                        throw e
+                    }
+                }
+            }
+
             // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
-            var response = executeExtract(useCookies = !isYt)
+            var response = runWithAutoRepair(useCookies = !isYt)
             var rawJson = response.out.trim()
+            if (rawJson.isEmpty() && ("ZipImportError" in response.err || "bad local file header" in response.err)) {
+                onStatus("Repairing yt-dlp engine...")
+                YtDlpRuntime.repairCorruptedBinary(context)
+                initialized = true
+                response = executeExtract(useCookies = !isYt)
+                rawJson = response.out.trim()
+            }
             if (rawJson.isEmpty() && isYt && cookieFile != null) {
                 onStatus("Retrying with session cookies...")
-                response = executeExtract(useCookies = true)
+                response = runWithAutoRepair(useCookies = true)
                 rawJson = response.out.trim()
             }
             if (rawJson.isEmpty()) {
