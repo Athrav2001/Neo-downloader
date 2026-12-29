@@ -142,12 +142,32 @@ class AndroidYtDlpFallbackHandler(
             addOption("-o", outputFile.absolutePath)
         }
 
-        val response = YtDlpRuntime.withExecutionGuard {
-            YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
-                if (progress >= 0f && progress <= 100f) {
-                    onProgress(progress)
+        suspend fun executeOnce(): com.yausername.youtubedl_android.YoutubeDLResponse {
+            return YtDlpRuntime.withExecutionGuard {
+                YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
+                    if (progress >= 0f && progress <= 100f) {
+                        onProgress(progress)
+                    }
                 }
             }
+        }
+
+        var response = try {
+            executeOnce()
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if ("ZipImportError" in msg || "bad local file header" in msg) {
+                YtDlpRuntime.repairCorruptedBinary(context)
+                executeOnce()
+            } else {
+                throw e
+            }
+        }
+        if (response.exitCode != 0 &&
+            ("ZipImportError" in response.err || "bad local file header" in response.err)
+        ) {
+            YtDlpRuntime.repairCorruptedBinary(context)
+            response = executeOnce()
         }
         if (response.exitCode != 0) {
             val errLine = response.err

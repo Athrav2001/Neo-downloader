@@ -918,6 +918,11 @@ class HttpDownloadJob(
         scope.launch {
             val newScopeResult = retryLock.tryLocked {
                 downloadItem.useYtDlpFallback = true
+                pairedAudioPrefetchJob?.cancel()
+                pairedAudioPrefetchJob = null
+                prefetchedAudioFile = null
+                pairedAudioPrefetchFailed = false
+                runCatching { getPairedAudioTempFile().delete() }
                 saveState()
                 cancelDownloadScope()
                 stopAllParts()
@@ -928,6 +933,21 @@ class HttpDownloadJob(
                 resumeWithNewScope(newScope, isInFirstResume = false)
             }
         }
+    }
+
+    override fun onDownloadRemovedCleanup() {
+        pairedAudioPrefetchJob?.cancel()
+        pairedAudioPrefetchJob = null
+        prefetchedAudioFile = null
+        pairedAudioPrefetchFailed = false
+        YtDlpFallbackBridge.handler?.cancel(ytDlpProcessId)
+        YtDlpFallbackBridge.handler?.cancel(ytDlpAudioProcessId)
+        runCatching {
+            val tempFile = getYtDlpTempFile()
+            tempFile.delete()
+            File(tempFile.parentFile, "${tempFile.name}.part").delete()
+        }
+        runCatching { getPairedAudioTempFile().delete() }
     }
 
     private suspend fun runYtDlpFallback() {

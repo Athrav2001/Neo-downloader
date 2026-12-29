@@ -5,9 +5,6 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import ir.neo.util.HttpUrlUtils
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -28,7 +25,6 @@ data class YtDlpExtractionResult(
 class YtDlpLinkExtractor(
     private val context: Context,
 ) {
-    private val initMutex = Mutex()
     @Volatile
     private var initialized = false
 

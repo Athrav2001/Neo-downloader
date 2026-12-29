@@ -133,11 +133,14 @@ abstract class DownloadJob(
         removeOutputFile: Boolean = true,
     ) {
         ensureBooted()
+        onDownloadRemovedCleanup()
         getDestination().cleanUpJunkFiles()
         if (removeOutputFile) {
             getDestination().deleteOutputFile()
         }
     }
+
+    protected open fun onDownloadRemovedCleanup() {}
 
     abstract fun reloadSettings()
 
