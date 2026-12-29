@@ -40,11 +40,13 @@ object DownloadCredentialsFromCurl : DownloadCredentialExtractor<String> {
             credentials.headers?.forEach { (headerName, headerValue) ->
                 curlCommand.append(" -H ${shellSingleQuote("$headerName: $headerValue")}")
             }
-            if (credentials.username != null) {
-                val userSpec = if (credentials.password != null) {
-                    "${credentials.username}:${credentials.password}"
+            val username = credentials.username
+            if (username != null) {
+                val password = credentials.password
+                val userSpec = if (password != null) {
+                    "$username:$password"
                 } else {
-                    credentials.username
+                    username
                 }
                 curlCommand.append(" -u ${shellSingleQuote(userSpec)}")
             }
