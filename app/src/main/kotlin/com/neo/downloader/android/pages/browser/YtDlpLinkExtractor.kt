@@ -61,6 +61,8 @@ class YtDlpLinkExtractor(
         if (!initialized) {
             onStatus("Preparing yt-dlp engine (first run)...")
             ensureInitialized()
+            onStatus("Checking yt-dlp updates...")
+            runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
         }
         onStatus("Extracting direct links with yt-dlp...")
 
@@ -72,7 +74,6 @@ class YtDlpLinkExtractor(
                     addOption("--no-playlist")
                     addOption("--no-download")
                     addOption("--dump-single-json")
-                    addOption("--no-warnings")
                     addOption("--no-check-formats")
                     addOption("--no-write-subs")
                     addOption("--no-write-auto-subs")
@@ -111,6 +112,17 @@ class YtDlpLinkExtractor(
                 }
             }
 
+            fun parseResult(rawJson: String): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
+                val info = json.decodeFromString<YtDlpVideoInfo>(rawJson)
+                val mapped = mapInfoToCandidates(
+                    info = info,
+                    pageUrl = pageUrl,
+                    fallbackUserAgent = userAgent,
+                    fallbackCookie = cookieHeader,
+                )
+                return info to mapped
+            }
+
             // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
             var response = runWithAutoRepair(useCookies = !isYt)
             var rawJson = response.out.trim()
@@ -121,24 +133,37 @@ class YtDlpLinkExtractor(
                 response = executeExtract(useCookies = !isYt)
                 rawJson = response.out.trim()
             }
-            if (rawJson.isEmpty() && isYt && cookieFile != null) {
+
+            var parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
+            if ((rawJson.isEmpty() || parsed == null || parsed.second.candidates.isEmpty()) && isYt && cookieFile != null) {
                 onStatus("Retrying with session cookies...")
                 response = runWithAutoRepair(useCookies = true)
                 rawJson = response.out.trim()
+                parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
             }
+
             if (rawJson.isEmpty()) {
                 val err = response.err.trim().lineSequence().lastOrNull().orEmpty()
                 throw IllegalStateException(
                     err.ifBlank { "No downloadable links found by yt-dlp." }
                 )
             }
-            val info = json.decodeFromString<YtDlpVideoInfo>(rawJson)
-            mapInfoToCandidates(
-                info = info,
-                pageUrl = pageUrl,
-                fallbackUserAgent = userAgent,
-                fallbackCookie = cookieHeader,
-            )
+            val (info, mapped) = parsed ?: parseResult(rawJson)
+            if (mapped.candidates.isEmpty()) {
+                val formatsCount = info.formats?.size ?: 0
+                val stderrHint = response.err
+                    .lineSequence()
+                    .map { it.trim() }
+                    .lastOrNull { it.isNotEmpty() }
+                    ?.take(140)
+                    .orEmpty()
+                val detail = buildString {
+                    append("formats=$formatsCount")
+                    if (stderrHint.isNotBlank()) append(" | $stderrHint")
+                }
+                throw IllegalStateException("No usable MP4/media links ($detail)")
+            }
+            mapped
         } finally {
             runCatching { cookieFile?.delete() }
         }

@@ -337,6 +337,9 @@ class DownloadInterceptor(
             .substringBefore('?')
             .lowercase(Locale.US)
         val fileName = path.substringAfterLast('/', "")
+        if (fileName in IGNORED_UI_AUDIO_FILES) {
+            return false
+        }
         val ext = fileName.substringAfterLast('.', "")
 
         // keep HLS playlists even if URL is non-standard.
@@ -911,6 +914,12 @@ class DownloadInterceptor(
             "jpg", "jpeg", "png", "gif", "webp", "svg", "ico",
             "css", "js", "map", "txt", "json", "xml",
             "html", "htm", "php", "asp", "aspx"
+        )
+        private val IGNORED_UI_AUDIO_FILES = setOf(
+            "failure.mp3",
+            "no_input.mp3",
+            "open.mp3",
+            "success.mp3",
         )
     }
 }
