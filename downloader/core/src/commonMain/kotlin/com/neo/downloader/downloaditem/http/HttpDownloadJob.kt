@@ -10,6 +10,7 @@ import com.neo.downloader.downloaditem.DownloadJobExtraConfig
 import com.neo.downloader.downloaditem.DownloadJobStatus
 import com.neo.downloader.downloaditem.DownloadStatus
 import com.neo.downloader.downloaditem.IDownloadItem
+import com.neo.downloader.downloaditem.hls.HlsRemuxBridge
 import com.neo.downloader.exception.DownloadValidationException
 import com.neo.downloader.exception.PrepareDestinationFailedException
 import com.neo.downloader.exception.FileChangedException
@@ -17,6 +18,7 @@ import com.neo.downloader.exception.ServerResumeSupportChangeException
 import com.neo.downloader.exception.TooManyErrorException
 import com.neo.downloader.part.*
 import com.neo.downloader.utils.*
+import ir.neo.util.tryAtomicMove
 import ir.neo.util.tryLocked
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.launchIn
@@ -24,7 +26,12 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import okio.Buffer
 import okio.Throttler
+import okio.buffer
+import okio.sink
+import java.io.File
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 
@@ -715,6 +722,145 @@ class HttpDownloadJob(
         cancelDownloadScope()
         stopAllParts()
         onDownloadCanceled(throwable)
+    }
+
+    override suspend fun onDownloadFinishedBeforeComplete() {
+        downloadAndMergePairedAudio()
+    }
+
+    private suspend fun downloadAndMergePairedAudio() {
+        val audioUrl = downloadItem.pairedAudioLink?.takeIf { it.isNotBlank() } ?: return
+        val videoFile = destination.outputFile
+        if (!videoFile.exists() || videoFile.length() <= 0L) return
+        val parent = videoFile.parentFile ?: return
+
+        val audioExt = downloadItem.pairedAudioExt
+            ?.trim()
+            ?.trimStart('.')
+            ?.lowercase(Locale.US)
+            ?.takeIf { it.isNotBlank() && it.all(Char::isLetterOrDigit) }
+            ?: "m4a"
+        val stamp = System.nanoTime()
+        val tempAudioFile = parent.resolve(".ndm_paired_audio_${id}_${stamp}.$audioExt")
+        var tempMergedFile: File? = null
+
+        try {
+            _status.value = DownloadJobStatus.PreparingFile(null)
+            val audioCredentials = HttpDownloadCredentials(
+                link = audioUrl,
+                headers = downloadItem.pairedAudioHeaders ?: downloadItem.headers,
+                username = downloadItem.username,
+                password = downloadItem.password,
+                downloadPage = downloadItem.downloadPage,
+                userAgent = downloadItem.userAgent,
+            )
+            client.connect(
+                credentials = audioCredentials,
+                start = null,
+                end = null,
+            ).use { connection ->
+                if (!connection.responseInfo.isSuccessFul) {
+                    return
+                }
+                val totalLength = connection.contentLength.takeIf { it > 0L }
+                    ?: connection.responseInfo.totalLength?.takeIf { it > 0L }
+                    ?: -1L
+                var downloaded = 0L
+                var lastPercent = -1
+                val buffer = Buffer()
+                tempAudioFile.sink().buffer().use { out ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = connection.source.read(buffer, 64L * 1024L)
+                        if (read == -1L) break
+                        out.write(buffer, read)
+                        downloaded += read
+                        if (totalLength > 0L) {
+                            val percent = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 99)
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                _status.value = DownloadJobStatus.PreparingFile(percent)
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+            }
+            if (!tempAudioFile.exists() || tempAudioFile.length() <= 0L) {
+                return
+            }
+
+            _status.value = DownloadJobStatus.PreparingFile(99)
+            val originalExt = videoFile.extension.lowercase(Locale.US).ifBlank { "mp4" }
+            val candidateExts = when {
+                originalExt == "mp4" -> listOf("mp4", "mkv")
+                originalExt == "webm" && (audioExt == "webm" || audioExt == "opus" || audioExt == "ogg") ->
+                    listOf("webm", "mkv")
+                else -> listOf("mkv")
+            }
+
+            var chosenExt: String? = null
+            for (ext in candidateExts) {
+                currentCoroutineContext().ensureActive()
+                val attemptFile = parent.resolve(".ndm_merged_${id}_${System.nanoTime()}.$ext")
+                tempMergedFile = attemptFile
+                val ok = withContext(Dispatchers.IO) {
+                    HlsRemuxBridge.mergeVideoAndAudio(
+                        videoPath = videoFile.absolutePath,
+                        audioPath = tempAudioFile.absolutePath,
+                        outputPath = attemptFile.absolutePath,
+                        isMp4Output = ext == "mp4",
+                        timeoutMinutes = 10L,
+                    )
+                }
+                if (ok && attemptFile.exists() && attemptFile.length() > 0L) {
+                    chosenExt = ext
+                    break
+                }
+                attemptFile.delete()
+                tempMergedFile = null
+            }
+
+            val mergedFile = tempMergedFile
+            if (chosenExt != null && mergedFile != null) {
+                val sameExt = chosenExt.equals(videoFile.extension, ignoreCase = true)
+                val finalTarget = if (sameExt) {
+                    videoFile
+                } else {
+                    val baseName = videoFile.name.substringBeforeLast('.', videoFile.name)
+                    resolveUniqueFile(parent, baseName, chosenExt)
+                }
+                mergedFile.tryAtomicMove(finalTarget)
+                tempMergedFile = null
+                if (finalTarget != videoFile) {
+                    videoFile.delete()
+                    downloadItem.name = finalTarget.name
+                }
+                downloadItem.contentLength = finalTarget.length()
+                downloadItem.pairedAudioLink = null
+                downloadItem.pairedAudioHeaders = null
+                downloadItem.pairedAudioExt = null
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            e.printStackTrace()
+        } finally {
+            runCatching { tempAudioFile.delete() }
+            runCatching { tempMergedFile?.delete() }
+        }
+    }
+
+    private fun resolveUniqueFile(parent: File, baseName: String, ext: String): File {
+        var candidate = parent.resolve("$baseName.$ext")
+        if (!candidate.exists()) return candidate
+        var index = 1
+        while (index < 10_000) {
+            candidate = parent.resolve("$baseName ($index).$ext")
+            if (!candidate.exists()) return candidate
+            index++
+        }
+        return parent.resolve("$baseName-${System.nanoTime()}.$ext")
     }
 
     override fun onDownloadFinishedBeforeSave() {

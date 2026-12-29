@@ -35,9 +35,18 @@ data class GrabberDetectedItem(
     val hasVideo: Boolean = true,
     val hasAudio: Boolean = true,
     val groupTitle: String? = null,
+    val pairedAudioUrl: String? = null,
+    val pairedAudioHeaders: Map<String, String>? = null,
+    val pairedAudioExt: String? = null,
 ) {
     val isVideoOnly: Boolean
         get() = hasVideo && !hasAudio
+
+    val autoMergedWithAudio: Boolean
+        get() = isVideoOnly && !pairedAudioUrl.isNullOrBlank()
+
+    val hasEffectiveAudio: Boolean
+        get() = hasAudio || !pairedAudioUrl.isNullOrBlank()
 
     val resolvedQualityScore: Int
         get() = if (qualityScore > 0) qualityScore else parseGrabberQualityScore(quality)
@@ -760,7 +769,10 @@ class DownloadInterceptor(
         return detectedRequestsByTab[tabId]?.get(url)
     }
 
-    private fun createCredentialsFor(webRequest: NDMWebRequest): IDownloadCredentials {
+    private fun createCredentialsFor(
+        webRequest: NDMWebRequest,
+        detectedItem: GrabberDetectedItem? = null,
+    ): IDownloadCredentials {
         val effectiveHeaders = buildDownloadHeaders(webRequest)
         return if (webRequest.url.lowercase(Locale.US).contains(".m3u8")) {
             HLSDownloadCredentials(
@@ -769,10 +781,14 @@ class DownloadInterceptor(
                 downloadPage = webRequest.page,
             )
         } else {
+            val includePairedAudio = detectedItem?.autoMergedWithAudio == true
             HttpDownloadCredentials(
                 link = webRequest.url,
                 headers = effectiveHeaders,
                 downloadPage = webRequest.page,
+                pairedAudioLink = if (includePairedAudio) detectedItem?.pairedAudioUrl else null,
+                pairedAudioHeaders = if (includePairedAudio) detectedItem?.pairedAudioHeaders else null,
+                pairedAudioExt = if (includePairedAudio) detectedItem?.pairedAudioExt else null,
             )
         }
     }
@@ -783,7 +799,7 @@ class DownloadInterceptor(
         detectedItem: GrabberDetectedItem? = null,
     ): AddDownloadCredentialsInUiProps {
         return AddDownloadCredentialsInUiProps(
-            credentials = createCredentialsFor(webRequest),
+            credentials = createCredentialsFor(webRequest, detectedItem),
             extraConfig = AddDownloadCredentialsInUiProps.Configs(
                 suggestedName = buildSuggestedName(
                     url = webRequest.url,

@@ -148,7 +148,7 @@ fun countGrabberItemsByFilter(
     hideVideoOnly: Boolean,
 ): Map<GrabberFilter, Int> {
     val visible = if (hideVideoOnly) {
-        items.filterNot { it.isVideoOnly }
+        items.filterNot { it.isVideoOnly && !it.autoMergedWithAudio }
     } else {
         items
     }
@@ -163,8 +163,8 @@ fun countGrabberItemsByFilter(
 
 fun grabberItemComparator(sort: GrabberSort): Comparator<GrabberDetectedItem> {
     val qualityDesc = compareByDescending<GrabberDetectedItem> {
-        // Ready-to-play Video+Audio always ranks ahead of video-only within same quality tier
-        if (it.hasVideo && it.hasAudio) 2 else if (!it.hasVideo && it.hasAudio) 1 else 0
+        // Ready-to-play Video+Audio (or auto-merged) always ranks ahead of silent video-only
+        if (it.hasVideo && it.hasEffectiveAudio) 2 else if (!it.hasVideo && it.hasAudio) 1 else 0
     }.thenByDescending { it.resolvedQualityScore }
         .thenByDescending { it.resolvedSizeBytes }
         .thenBy { it.name.lowercase(Locale.US) }
@@ -188,7 +188,7 @@ fun filterAndGroupGrabberItems(
     hideVideoOnly: Boolean,
 ): List<GrabberGroup> {
     val filtered = items.asSequence()
-        .filter { !hideVideoOnly || !it.isVideoOnly }
+        .filter { !hideVideoOnly || !it.isVideoOnly || it.autoMergedWithAudio }
         .filter { item ->
             when (filter) {
                 GrabberFilter.ALL -> true

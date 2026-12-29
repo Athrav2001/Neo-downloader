@@ -18,6 +18,9 @@ data class HttpDownloadItem(
     override var password: String? = null,
     override var downloadPage: String? = null,
     override var userAgent: String? = null,
+    override var pairedAudioLink: String? = null,
+    override var pairedAudioHeaders: Map<String, String>? = null,
+    override var pairedAudioExt: String? = null,
 
     var serverETag: String? = null,
 
@@ -131,6 +134,9 @@ data class HttpDownloadItem(
                 password = credentials.password,
                 downloadPage = credentials.downloadPage,
                 userAgent = credentials.userAgent,
+                pairedAudioLink = credentials.pairedAudioLink,
+                pairedAudioHeaders = credentials.pairedAudioHeaders,
+                pairedAudioExt = credentials.pairedAudioExt,
                 id = id,
                 folder = folder,
                 name = name,
@@ -156,6 +162,9 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
     password = other.password
     downloadPage = other.downloadPage
     userAgent = other.userAgent
+    pairedAudioLink = other.pairedAudioLink
+    pairedAudioHeaders = other.pairedAudioHeaders
+    pairedAudioExt = other.pairedAudioExt
 
     id = other.id
     folder = other.folder
@@ -181,5 +190,8 @@ fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) 
     password = credentials.password
     downloadPage = credentials.downloadPage
     userAgent = credentials.userAgent
+    pairedAudioLink = credentials.pairedAudioLink
+    pairedAudioHeaders = credentials.pairedAudioHeaders
+    pairedAudioExt = credentials.pairedAudioExt
 }
 

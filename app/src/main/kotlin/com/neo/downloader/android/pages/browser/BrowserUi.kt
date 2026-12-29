@@ -509,7 +509,7 @@ private fun GrabberSheet(
     var hideVideoOnly by remember { mutableStateOf(false) }
 
     val hasVideoOnlyItems = remember(items) {
-        items.any { it.isVideoOnly }
+        items.any { it.isVideoOnly && !it.autoMergedWithAudio }
     }
     val filterCounts = remember(items, hideVideoOnly) {
         countGrabberItemsByFilter(items, hideVideoOnly)
@@ -1009,8 +1009,8 @@ private fun GrabberItemRow(
             GrabberMediaKind.FILE -> "File"
         }
     val (streamBadgeLabel, streamBadgeColor) = when {
-        item.hasVideo && item.hasAudio -> "Video+Audio" to myColors.success
-        item.hasVideo && !item.hasAudio -> "Video only" to myColors.warning
+        item.hasVideo && item.hasEffectiveAudio -> "Video+Audio" to myColors.success
+        item.hasVideo && !item.hasEffectiveAudio -> "Video only" to myColors.warning
         !item.hasVideo && item.hasAudio -> "Audio only" to myColors.primary
         else -> "File" to (myColors.onSurface / 0.7f)
     }
@@ -1051,6 +1051,9 @@ private fun GrabberItemRow(
                     maxLines = 1,
                 )
                 GrabberPillBadge(streamBadgeLabel, streamBadgeColor)
+                if (item.autoMergedWithAudio) {
+                    GrabberPillBadge("Auto-merge", myColors.primary)
+                }
                 item.formatLabel?.takeIf { it.isNotBlank() }?.let { fmt ->
                     GrabberPillBadge(fmt, myColors.onSurface / 0.75f)
                 }
@@ -1273,8 +1276,9 @@ private fun GrabberBulkDownloadSheet(
                                         item.formatLabel?.takeIf { it.isNotBlank() }?.let { fmt ->
                                             GrabberPillBadge(fmt, myColors.onSurface / 0.75f)
                                         }
-                                        if (item.isVideoOnly) {
-                                            GrabberPillBadge("Video only", myColors.warning)
+                                        when {
+                                            item.autoMergedWithAudio -> GrabberPillBadge("Auto-merge", myColors.primary)
+                                            item.isVideoOnly -> GrabberPillBadge("Video only", myColors.warning)
                                         }
                                     }
                                     if (metaLine.isNotBlank()) {

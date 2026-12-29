@@ -23,4 +23,36 @@ internal actual object HlsRemuxBridge {
         val session = FFmpegKit.executeWithArguments(args)
         return ReturnCode.isSuccess(session.returnCode)
     }
+
+    actual fun mergeVideoAndAudio(
+        videoPath: String,
+        audioPath: String,
+        outputPath: String,
+        isMp4Output: Boolean,
+        timeoutMinutes: Long,
+    ): Boolean {
+        val timeoutSeconds = (timeoutMinutes.coerceAtLeast(1L) * 60L).toString()
+        val args = buildList {
+            add("-timelimit")
+            add(timeoutSeconds)
+            add("-y")
+            add("-i")
+            add(videoPath)
+            add("-i")
+            add(audioPath)
+            add("-map")
+            add("0:v:0")
+            add("-map")
+            add("1:a:0")
+            add("-c")
+            add("copy")
+            if (isMp4Output) {
+                add("-movflags")
+                add("+faststart")
+            }
+            add(outputPath)
+        }.toTypedArray()
+        val session = FFmpegKit.executeWithArguments(args)
+        return ReturnCode.isSuccess(session.returnCode)
+    }
 }

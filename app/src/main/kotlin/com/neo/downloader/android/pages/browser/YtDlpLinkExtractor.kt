@@ -117,6 +117,34 @@ class YtDlpLinkExtractor(
         val candidates = mutableListOf<ExtractedGrabberCandidate>()
 
         val formats = info.formats.orEmpty()
+        val audioPool = formats.mapNotNull { format ->
+            val directUrl = format.url?.takeIf { HttpUrlUtils.isValidUrl(it) } ?: return@mapNotNull null
+            val ext = format.ext?.lowercase(Locale.US).orEmpty()
+            if (ext == "mhtml" || ext == "json3" || ext == "vtt" || ext == "srt") return@mapNotNull null
+            val protocol = format.protocol?.lowercase(Locale.US).orEmpty()
+            if ("m3u8" in protocol || directUrl.lowercase(Locale.US).contains(".m3u8")) return@mapNotNull null
+            val hasVideo = format.vcodec != null && !format.vcodec.equals("none", ignoreCase = true)
+            val hasAudio = format.acodec != null && !format.acodec.equals("none", ignoreCase = true)
+            if (hasVideo || !hasAudio) return@mapNotNull null
+            val bitrateScore = (format.abr ?: format.tbr ?: 0.0)
+            val sizeBytes = (format.fileSize ?: format.fileSizeApproximate)?.takeIf { it > 0L }
+                ?: estimateBytes(format.abr ?: format.tbr, duration)
+            AudioCandidate(
+                url = directUrl,
+                ext = ext.ifBlank { "m4a" },
+                acodec = format.acodec?.lowercase(Locale.US).orEmpty(),
+                bitrateScore = bitrateScore,
+                sizeBytes = sizeBytes,
+                headers = buildMergedHeaders(
+                    formatHeaders = format.httpHeaders ?: info.httpHeaders,
+                    pageUrl = pageUrl,
+                    targetUrl = directUrl,
+                    fallbackUserAgent = fallbackUserAgent,
+                    fallbackCookie = fallbackCookie,
+                ),
+            )
+        }
+
         formats.forEach { format ->
             val directUrl = format.url?.takeIf { HttpUrlUtils.isValidUrl(it) }
                 ?: format.manifestUrl?.takeIf { HttpUrlUtils.isValidUrl(it) }
@@ -149,20 +177,38 @@ class YtDlpLinkExtractor(
                 hasAudio = effectiveHasAudio,
             )
 
-            val qualityLabel = buildQualityLabel(format, effectiveHasVideo, effectiveHasAudio)
-            val sizeBytes = (format.fileSize ?: format.fileSizeApproximate)?.takeIf { it > 0L }
-                ?: estimateBytes(format.tbr, duration)
-            val sizeLabel = sizeBytes?.let(::formatGrabberBytes) ?: "—"
-            val displayExt = when {
-                isStream -> "HLS"
-                ext.isNotBlank() -> ext.uppercase(Locale.US)
-                else -> "MP4"
+            val pairedAudio = if (effectiveHasVideo && !effectiveHasAudio && !isStream) {
+                pickBestAudioForVideo(
+                    videoExt = ext,
+                    videoCodec = format.vcodec?.lowercase(Locale.US).orEmpty(),
+                    audioPool = audioPool,
+                )
+            } else {
+                null
             }
+
+            val qualityLabel = buildQualityLabel(format, effectiveHasVideo, effectiveHasAudio)
+            val videoSizeBytes = (format.fileSize ?: format.fileSizeApproximate)?.takeIf { it > 0L }
+                ?: estimateBytes(format.tbr, duration)
+            val sizeBytes = when {
+                videoSizeBytes != null && pairedAudio?.sizeBytes != null -> videoSizeBytes + pairedAudio.sizeBytes
+                else -> videoSizeBytes
+            }
+            val sizeLabel = sizeBytes?.let(::formatGrabberBytes) ?: "—"
+
+            val needsMkv = pairedAudio != null && !isContainerCompatible(ext, pairedAudio.ext, pairedAudio.acodec)
             val outExt = when {
                 isStream -> "mp4"
+                needsMkv -> "mkv"
                 ext.isNotBlank() -> ext
                 !effectiveHasVideo && effectiveHasAudio -> "m4a"
                 else -> "mp4"
+            }
+            val displayExt = when {
+                isStream -> "HLS"
+                needsMkv -> "MKV"
+                ext.isNotBlank() -> ext.uppercase(Locale.US)
+                else -> outExt.uppercase(Locale.US)
             }
             val fileName = "$title [$qualityLabel].$outExt"
             val score = if (effectiveHasVideo) {
@@ -196,6 +242,9 @@ class YtDlpLinkExtractor(
                     hasVideo = effectiveHasVideo,
                     hasAudio = effectiveHasAudio,
                     groupTitle = title,
+                    pairedAudioUrl = pairedAudio?.url,
+                    pairedAudioHeaders = pairedAudio?.headers,
+                    pairedAudioExt = pairedAudio?.ext,
                 ),
                 headers = headers,
                 pageUrl = pageUrl,
@@ -246,6 +295,48 @@ class YtDlpLinkExtractor(
             candidates = candidates,
         )
     }
+
+    private fun pickBestAudioForVideo(
+        videoExt: String,
+        videoCodec: String,
+        audioPool: List<AudioCandidate>,
+    ): AudioCandidate? {
+        if (audioPool.isEmpty()) return null
+        val isMp4Family = videoExt == "mp4" || videoExt == "m4v" ||
+            videoCodec.startsWith("avc") || videoCodec.startsWith("hvc") ||
+            videoCodec.startsWith("hev") || videoCodec.startsWith("mp4v") ||
+            videoCodec.startsWith("av01")
+        val isWebmFamily = videoExt == "webm" || videoCodec.startsWith("vp8") || videoCodec.startsWith("vp9")
+
+        val preferred = when {
+            isMp4Family -> audioPool.filter {
+                it.ext == "m4a" || it.ext == "aac" || it.acodec.startsWith("mp4a")
+            }
+            isWebmFamily -> audioPool.filter {
+                it.ext == "webm" || it.ext == "opus" || it.acodec.startsWith("opus") || it.acodec.startsWith("vorbis")
+            }
+            else -> emptyList()
+        }
+        return (if (preferred.isNotEmpty()) preferred else audioPool)
+            .maxByOrNull { it.bitrateScore }
+    }
+
+    private fun isContainerCompatible(videoExt: String, audioExt: String, audioCodec: String): Boolean {
+        return when (videoExt) {
+            "mp4", "m4v" -> audioExt == "m4a" || audioExt == "aac" || audioCodec.startsWith("mp4a")
+            "webm" -> audioExt == "webm" || audioExt == "opus" || audioCodec.startsWith("opus") || audioCodec.startsWith("vorbis")
+            else -> false
+        }
+    }
+
+    private data class AudioCandidate(
+        val url: String,
+        val ext: String,
+        val acodec: String,
+        val bitrateScore: Double,
+        val sizeBytes: Long?,
+        val headers: Map<String, String>,
+    )
 
     private fun buildQualityLabel(
         format: YtDlpFormat,

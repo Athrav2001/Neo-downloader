@@ -105,6 +105,16 @@ abstract class DownloadJob(
                 pause(e)
                 return@launch
             }
+            try {
+                onDownloadFinishedBeforeComplete()
+            } catch (e: Exception) {
+                if (ExceptionUtils.isNormalCancellation(e)) {
+                    finishing.set(false)
+                    pause(e)
+                    return@launch
+                }
+                e.printStackTrace()
+            }
             downloadItem.status = DownloadStatus.Completed
             downloadItem.completeTime = System.currentTimeMillis()
             _status.value = DownloadJobStatus.Finished
@@ -115,6 +125,7 @@ abstract class DownloadJob(
         }
     }
 
+    protected open suspend fun onDownloadFinishedBeforeComplete() {}
     open fun onDownloadFinishedBeforeSave() {}
     abstract fun getDownloadedSize(): Long
 
