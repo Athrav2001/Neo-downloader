@@ -37,14 +37,8 @@ class YtDlpLinkExtractor(
     }
 
     private suspend fun ensureInitialized() {
-        if (initialized) return
-        initMutex.withLock {
-            if (initialized) return
-            withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().init(context.applicationContext)
-            }
-            initialized = true
-        }
+        YtDlpRuntime.ensureInitialized(context)
+        initialized = true
     }
 
     fun cancel(processId: String) {
@@ -66,6 +60,8 @@ class YtDlpLinkExtractor(
         if (!initialized) {
             onStatus("Preparing yt-dlp engine (first run)...")
             ensureInitialized()
+            onStatus("Checking yt-dlp updates...")
+            runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
         }
         onStatus("Extracting direct links with yt-dlp...")
 
@@ -144,6 +140,7 @@ class YtDlpLinkExtractor(
                     fallbackUserAgent = fallbackUserAgent,
                     fallbackCookie = fallbackCookie,
                 ),
+                formatId = format.formatId?.takeIf { it.isNotBlank() },
             )
         }
 
@@ -247,6 +244,8 @@ class YtDlpLinkExtractor(
                     pairedAudioUrl = pairedAudio?.url,
                     pairedAudioHeaders = pairedAudio?.headers,
                     pairedAudioExt = pairedAudio?.ext,
+                    ytDlpFormatId = format.formatId?.takeIf { it.isNotBlank() },
+                    ytDlpAudioFormatId = pairedAudio?.formatId,
                 ),
                 headers = headers,
                 pageUrl = pageUrl,
@@ -338,6 +337,7 @@ class YtDlpLinkExtractor(
         val bitrateScore: Double,
         val sizeBytes: Long?,
         val headers: Map<String, String>,
+        val formatId: String? = null,
     )
 
     private fun buildQualityLabel(

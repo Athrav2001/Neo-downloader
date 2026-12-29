@@ -21,6 +21,9 @@ data class HttpDownloadItem(
     override var pairedAudioLink: String? = null,
     override var pairedAudioHeaders: Map<String, String>? = null,
     override var pairedAudioExt: String? = null,
+    override var ytDlpFormatId: String? = null,
+    override var ytDlpAudioFormatId: String? = null,
+    var useYtDlpFallback: Boolean = false,
 
     var serverETag: String? = null,
 
@@ -137,6 +140,8 @@ data class HttpDownloadItem(
                 pairedAudioLink = credentials.pairedAudioLink,
                 pairedAudioHeaders = credentials.pairedAudioHeaders,
                 pairedAudioExt = credentials.pairedAudioExt,
+                ytDlpFormatId = credentials.ytDlpFormatId,
+                ytDlpAudioFormatId = credentials.ytDlpAudioFormatId,
                 id = id,
                 folder = folder,
                 name = name,
@@ -165,6 +170,9 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
     pairedAudioLink = other.pairedAudioLink
     pairedAudioHeaders = other.pairedAudioHeaders
     pairedAudioExt = other.pairedAudioExt
+    ytDlpFormatId = other.ytDlpFormatId
+    ytDlpAudioFormatId = other.ytDlpAudioFormatId
+    useYtDlpFallback = other.useYtDlpFallback
 
     id = other.id
     folder = other.folder
@@ -193,5 +201,7 @@ fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) 
     pairedAudioLink = credentials.pairedAudioLink
     pairedAudioHeaders = credentials.pairedAudioHeaders
     pairedAudioExt = credentials.pairedAudioExt
+    ytDlpFormatId = credentials.ytDlpFormatId
+    ytDlpAudioFormatId = credentials.ytDlpAudioFormatId
 }
 

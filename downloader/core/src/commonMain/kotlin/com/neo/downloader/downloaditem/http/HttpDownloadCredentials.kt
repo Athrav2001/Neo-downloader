@@ -19,6 +19,8 @@ data class HttpDownloadCredentials(
     override val pairedAudioLink: String? = null,
     override val pairedAudioHeaders: Map<String, String>? = null,
     override val pairedAudioExt: String? = null,
+    override val ytDlpFormatId: String? = null,
+    override val ytDlpAudioFormatId: String? = null,
 ) : IHttpDownloadCredentials {
     override fun validateCredentials() {
         validate(this)
@@ -53,6 +55,8 @@ data class HttpDownloadCredentials(
                         pairedAudioLink = pairedAudioLink,
                         pairedAudioHeaders = pairedAudioHeaders,
                         pairedAudioExt = pairedAudioExt,
+                        ytDlpFormatId = ytDlpFormatId,
+                        ytDlpAudioFormatId = ytDlpAudioFormatId,
                     )
                 }
             }
@@ -73,5 +77,9 @@ interface IHttpDownloadCredentials : IHttpBasedDownloadCredentials {
     val pairedAudioHeaders: Map<String, String>?
         get() = null
     val pairedAudioExt: String?
+        get() = null
+    val ytDlpFormatId: String?
+        get() = null
+    val ytDlpAudioFormatId: String?
         get() = null
 }

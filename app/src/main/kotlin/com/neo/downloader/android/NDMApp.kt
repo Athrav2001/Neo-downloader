@@ -23,6 +23,8 @@ class NDMApp : Application(), KoinComponent {
         super.onCreate()
         AppInfo.init(this)
         AdBlockStoragePaths.init(this)
+        com.neo.downloader.downloaditem.http.YtDlpFallbackBridge.handler =
+            com.neo.downloader.android.pages.browser.AndroidYtDlpFallbackHandler(this)
         Di.boot(this)
         ApplicationBackgroundTracker.startTracking(this)
         appRepository.boot()

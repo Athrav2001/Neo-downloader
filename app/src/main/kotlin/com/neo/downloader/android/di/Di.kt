@@ -549,6 +549,8 @@ fun getAppModule(context: NDMApp) = module {
         OkHttpClient
             .Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
+            .connectTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
             .dispatcher(Dispatcher().apply {
                 maxRequests = 128
                 maxRequestsPerHost = 64
