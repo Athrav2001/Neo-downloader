@@ -30,13 +30,20 @@ jobs:
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK packages
+      - name: Set up Android SDK packages
         shell: bash
         run: |
-          sdkmanager --install "platforms;android-36" "build-tools;36.1.0"
+          SDKMANAGER="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "${ANDROID_SDK_ROOT:-$ANDROID_HOME}/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.1.0"
+
+      - name: Run Unit Tests
+        shell: bash
+        run: |
+          ./gradlew :shared:utils:testDebugUnitTest :downloader:core:testDebugUnitTest
 
       - name: Build Debug APK
         shell: bash
