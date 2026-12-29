@@ -2,6 +2,7 @@ package com.neo.downloader.android.pages.browser
 
 import android.content.Context
 import android.content.Intent
+import android.webkit.CookieManager
 import androidx.compose.runtime.Stable
 import com.neo.browser.logic.history.NeoBrowserHistoryManager
 import com.neo.browser.logic.history.NeoBrowserHistoryEntry
@@ -30,17 +31,22 @@ import com.neo.downloader.shared.util.mvi.ContainsEffects
 import com.neo.downloader.shared.util.mvi.supportEffects
 import com.neo.downloader.shared.util.ui.icon.MyIcons
 import com.arkivanov.decompose.ComponentContext
+import ir.neo.util.HttpUrlUtils
 import ir.neo.util.compose.action.AnAction
 import ir.neo.util.compose.action.MenuItem
 import ir.neo.util.compose.action.buildMenu
 import ir.neo.util.compose.action.simpleAction
 import ir.neo.util.compose.asStringSource
 import ir.neo.util.ifThen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.text.orEmpty
 
 class BrowserComponent(
@@ -57,6 +63,11 @@ class BrowserComponent(
 ), ContainsEffects<BrowserComponent.Effects> by supportEffects() {
     private val _grabberItemsByTab = MutableStateFlow<Map<NDMBrowserTabId, List<GrabberDetectedItem>>>(emptyMap())
     val grabberItemsByTab = _grabberItemsByTab.asStateFlow()
+    private val ytDlpExtractor = YtDlpLinkExtractor(context.applicationContext)
+    private val _ytDlpStateByTab = MutableStateFlow<Map<NDMBrowserTabId, YtDlpExtractState>>(emptyMap())
+    val ytDlpStateByTab = _ytDlpStateByTab.asStateFlow()
+    private val ytDlpJobs = ConcurrentHashMap<NDMBrowserTabId, Job>()
+    private val ytDlpProcessIds = ConcurrentHashMap<NDMBrowserTabId, String>()
     private val _showGrabberSheet = MutableStateFlow(false)
     val showGrabberSheet = _showGrabberSheet.asStateFlow()
     private val _showGrabberDownloadAllSheet = MutableStateFlow(false)
@@ -199,8 +210,10 @@ class BrowserComponent(
                 }.getOrElse { -1 },
             )
         }
+        cancelYtDlpExtraction(tabId)
         downloadInterceptor.clearDetectedItems(tabId)
         _grabberItemsByTab.update { it - tabId }
+        _ytDlpStateByTab.update { it - tabId }
         persistSessionSnapshot()
     }
 
@@ -396,8 +409,121 @@ class BrowserComponent(
     }
 
     fun clearGrabberItems(tabId: NDMBrowserTabId) {
+        cancelYtDlpExtraction(tabId)
         downloadInterceptor.clearDetectedItems(tabId)
         _grabberItemsByTab.update { it - tabId }
+        _ytDlpStateByTab.update { it - tabId }
+    }
+
+    fun extractLinksWithYtDlp(tabId: NDMBrowserTabId) {
+        val tab = getTabById(tabId) ?: return
+        val pageUrl = tab.tabState.lastLoadedUrl
+            ?: (tab.tabState.content as? WebContent.Url)?.url
+        if (pageUrl.isNullOrBlank() || !HttpUrlUtils.isValidUrl(pageUrl)) {
+            _ytDlpStateByTab.update {
+                it + (tabId to YtDlpExtractState(
+                    isLoading = false,
+                    error = "Open a valid website page first.",
+                ))
+            }
+            return
+        }
+
+        cancelYtDlpExtraction(tabId)
+        val processId = "ytdlp_${UUID.randomUUID()}"
+        ytDlpProcessIds[tabId] = processId
+        _ytDlpStateByTab.update {
+            it + (tabId to YtDlpExtractState(
+                isLoading = true,
+                statusText = "Starting yt-dlp link extractor...",
+                lastUrl = pageUrl,
+            ))
+        }
+
+        val userAgent = getEffectiveUserAgent()
+        val cookieHeader = runCatching {
+            CookieManager.getInstance().getCookie(pageUrl)
+        }.getOrNull()
+
+        val job = scope.launch {
+            try {
+                val result = ytDlpExtractor.extractLinks(
+                    pageUrl = pageUrl,
+                    userAgent = userAgent,
+                    cookieHeader = cookieHeader,
+                    processId = processId,
+                    onStatus = { status ->
+                        if (ytDlpProcessIds[tabId] == processId) {
+                            _ytDlpStateByTab.update { old ->
+                                val cur = old[tabId] ?: YtDlpExtractState(isLoading = true, lastUrl = pageUrl)
+                                old + (tabId to cur.copy(isLoading = true, statusText = status, error = null))
+                            }
+                        }
+                    },
+                )
+                if (ytDlpProcessIds[tabId] != processId) return@launch
+                if (result.candidates.isEmpty()) {
+                    _ytDlpStateByTab.update { old ->
+                        old + (tabId to YtDlpExtractState(
+                            isLoading = false,
+                            error = "yt-dlp found no downloadable links on this page.",
+                            extractedTitle = result.title,
+                            lastUrl = pageUrl,
+                            extractedCount = 0,
+                        ))
+                    }
+                } else {
+                    downloadInterceptor.registerExtractedItems(tabId, result.candidates)
+                    _ytDlpStateByTab.update { old ->
+                        old + (tabId to YtDlpExtractState(
+                            isLoading = false,
+                            extractedTitle = result.title,
+                            lastUrl = pageUrl,
+                            extractedCount = result.candidates.size,
+                        ))
+                    }
+                }
+            } catch (ce: CancellationException) {
+                ytDlpExtractor.cancel(processId)
+                throw ce
+            } catch (e: Exception) {
+                if (ytDlpProcessIds[tabId] != processId) return@launch
+                val message = e.message
+                    ?.lineSequence()
+                    ?.map { it.trim() }
+                    ?.lastOrNull { it.isNotBlank() }
+                    ?.take(160)
+                    ?: "yt-dlp could not extract links from this page."
+                _ytDlpStateByTab.update { old ->
+                    old + (tabId to YtDlpExtractState(
+                        isLoading = false,
+                        error = message,
+                        lastUrl = pageUrl,
+                    ))
+                }
+            } finally {
+                if (ytDlpProcessIds[tabId] == processId) {
+                    ytDlpProcessIds.remove(tabId)
+                    ytDlpJobs.remove(tabId)
+                }
+            }
+        }
+        ytDlpJobs[tabId] = job
+    }
+
+    fun cancelYtDlpExtraction(tabId: NDMBrowserTabId) {
+        val processId = ytDlpProcessIds.remove(tabId)
+        val job = ytDlpJobs.remove(tabId)
+        if (processId != null) {
+            ytDlpExtractor.cancel(processId)
+        }
+        job?.cancel()
+        if (processId != null || job != null) {
+            _ytDlpStateByTab.update { old ->
+                val cur = old[tabId] ?: return@update old
+                old + (tabId to cur.copy(isLoading = false, statusText = null))
+            }
+        }
     }
 
     fun downloadGrabberUrls(urls: List<String>) {

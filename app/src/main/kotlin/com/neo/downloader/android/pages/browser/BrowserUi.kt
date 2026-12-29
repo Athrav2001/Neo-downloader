@@ -7,9 +7,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -53,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.neo.downloader.android.pages.browser.bookmark.BookmarkList
@@ -73,6 +76,7 @@ import com.neo.downloader.android.ui.widget.WebContent
 import com.neo.downloader.resources.Res
 import com.neo.downloader.shared.ui.widget.ActionButton
 import com.neo.downloader.shared.ui.widget.CheckBox
+import com.neo.downloader.shared.ui.widget.LoadingIndicator
 import com.neo.downloader.shared.ui.widget.MyTextField
 import com.neo.downloader.shared.ui.widget.Text
 import com.neo.downloader.shared.ui.widget.TransparentIconActionButton
@@ -215,13 +219,24 @@ fun BrowserPage(
     val showGrabberSheet by browserComponent.showGrabberSheet.collectAsState()
     val showGrabberDownloadAllSheet by browserComponent.showGrabberDownloadAllSheet.collectAsState()
     val detectedItemsByTab by browserComponent.grabberItemsByTab.collectAsState()
+    val ytDlpStateByTab by browserComponent.ytDlpStateByTab.collectAsState()
     val activeTabId = tab?.tabId
     val detectedItems = activeTabId?.let { detectedItemsByTab[it] }.orEmpty()
+    val ytDlpState = activeTabId?.let { ytDlpStateByTab[it] } ?: YtDlpExtractState()
+    val canExtractYtDlp = activeTabId != null && !currentUrl.isNullOrBlank() && !isBrowserHomeLike
     var selectedUrls by remember(activeTabId) { mutableStateOf(setOf<String>()) }
 
     GrabberSheet(
         visible = showGrabberSheet,
         items = detectedItems,
+        ytDlpState = ytDlpState,
+        canExtractYtDlp = canExtractYtDlp,
+        onExtractYtDlp = {
+            activeTabId?.let { browserComponent.extractLinksWithYtDlp(it) }
+        },
+        onCancelYtDlp = {
+            activeTabId?.let { browserComponent.cancelYtDlpExtraction(it) }
+        },
         onDismissRequest = browserComponent::closeGrabber,
         onRefresh = {
             activeTabId?.let { browserComponent.clearGrabberItems(it) }
@@ -480,53 +495,47 @@ private fun PopupWindowRequestSheet(
 private fun GrabberSheet(
     visible: Boolean,
     items: List<GrabberDetectedItem>,
+    ytDlpState: YtDlpExtractState,
+    canExtractYtDlp: Boolean,
+    onExtractYtDlp: () -> Unit,
+    onCancelYtDlp: () -> Unit,
     onDismissRequest: () -> Unit,
     onRefresh: () -> Unit,
     onDownloadOne: (String) -> Unit,
     onDownloadAll: () -> Unit,
 ) {
-    fun prettyValue(value: String): String {
-        return if (value.equals("Unknown", ignoreCase = true)) "—" else value
+    var selectedFilter by remember { mutableStateOf(GrabberFilter.ALL) }
+    var selectedSort by remember { mutableStateOf(GrabberSort.BEST_QUALITY) }
+    var hideVideoOnly by remember { mutableStateOf(false) }
+
+    val hasVideoOnlyItems = remember(items) {
+        items.any { it.isVideoOnly }
     }
-    fun prettyParts(parts: Int?): String {
-        return parts?.let { "$it parts" } ?: "— parts"
+    val filterCounts = remember(items, hideVideoOnly) {
+        countGrabberItemsByFilter(items, hideVideoOnly)
     }
-    fun prettyDuration(durationSeconds: Double?): String {
-        if (durationSeconds == null || durationSeconds <= 0.0) return ""
-        val total = durationSeconds.toInt()
-        val h = total / 3600
-        val m = (total % 3600) / 60
-        val s = total % 60
-        return if (h > 0) String.format(Locale.US, "%dh%02dm%02ds", h, m, s)
-        else String.format(Locale.US, "%dm%02ds", m, s)
+    val visibleFilters = remember(filterCounts, selectedFilter) {
+        GrabberFilter.entries.filter { filter ->
+            filter == GrabberFilter.ALL ||
+                filter == selectedFilter ||
+                (filterCounts[filter] ?: 0) > 0
+        }
     }
+    val groups = remember(items, selectedFilter, selectedSort, hideVideoOnly) {
+        filterAndGroupGrabberItems(
+            items = items,
+            filter = selectedFilter,
+            sort = selectedSort,
+            hideVideoOnly = hideVideoOnly,
+        )
+    }
+    val visibleCount = remember(groups) {
+        groups.sumOf { it.items.size }
+    }
+
     val responsiveState = rememberResponsiveDialogState(visible)
     LaunchedEffect(visible) {
         if (visible) responsiveState.show() else responsiveState.hide()
-    }
-    val grouped = remember(items) {
-        items
-            .groupBy {
-                if (it.isStream) {
-                    "stream:" + it.name
-                        .replace(Regex("""(?i)\b(144p|240p|360p|480p|720p|1080p|1440p|2160p|4k)\b"""), "")
-                        .trim()
-                        .lowercase(Locale.US)
-                } else {
-                    "file:${it.url}"
-                }
-            }
-            .values
-            .map { groupItems ->
-                val first = groupItems.first()
-                val title = if (first.isStream) {
-                    first.name.replace(Regex("""(?i)\b(144p|240p|360p|480p|720p|1080p|1440p|2160p|4k)\b"""), "").trim()
-                        .ifBlank { first.name }
-                } else {
-                    first.name
-                }
-                title to groupItems.sortedBy { it.quality }
-            }
     }
     ResponsiveDialog(
         state = responsiveState,
@@ -535,16 +544,35 @@ private fun GrabberSheet(
         SheetUI(
             header = {
                 SheetHeader(
-                    headerTitle = { SheetTitle("Grabber") },
+                    headerTitle = {
+                        Column {
+                            SheetTitle("Grabber")
+                            val subtitle = when {
+                                items.isEmpty() -> "No links yet"
+                                visibleCount == items.size -> "${items.size} ${if (items.size == 1) "link" else "links"} found"
+                                else -> "Showing $visibleCount of ${items.size} links"
+                            }
+                            Text(
+                                text = subtitle,
+                                fontSize = myTextSizes.xs,
+                                color = myColors.onSurface / 0.65f,
+                                modifier = Modifier.padding(start = mySpacings.mediumSpace),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    },
                     headerActions = {
                         TransparentIconActionButton(
                             MyIcons.refresh,
                             Res.string.refresh.asStringSource(),
                         ) { onRefresh() }
-                        TransparentIconActionButton(
-                            MyIcons.download,
-                            Res.string.download.asStringSource(),
-                        ) { onDownloadAll() }
+                        if (items.isNotEmpty()) {
+                            TransparentIconActionButton(
+                                MyIcons.download,
+                                Res.string.download.asStringSource(),
+                            ) { onDownloadAll() }
+                        }
                         TransparentIconActionButton(
                             MyIcons.close,
                             Res.string.close.asStringSource(),
@@ -553,63 +581,137 @@ private fun GrabberSheet(
                 )
             }
         ) {
-            if (grouped.isEmpty()) {
-                Box(
-                    Modifier
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+            ) {
+                YtDlpExtractBar(
+                    state = ytDlpState,
+                    enabled = canExtractYtDlp,
+                    onExtract = onExtractYtDlp,
+                    onCancel = onCancelYtDlp,
+                    modifier = Modifier
                         .fillMaxWidth()
-                        .padding(mySpacings.largeSpace),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("No detected files yet. Tap refresh.")
+                        .padding(horizontal = mySpacings.mediumSpace),
+                )
+
+                if (items.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    // Category filter tabs
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = mySpacings.mediumSpace),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(visibleFilters, key = { it.name }) { filter ->
+                            val count = filterCounts[filter] ?: 0
+                            GrabberChip(
+                                label = "${filter.label} ($count)",
+                                selected = selectedFilter == filter,
+                                onClick = { selectedFilter = filter },
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    // Sort & cleanliness controls
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = mySpacings.mediumSpace),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(GrabberSort.entries, key = { it.name }) { sort ->
+                            GrabberChip(
+                                label = sort.label,
+                                selected = selectedSort == sort,
+                                compact = true,
+                                onClick = { selectedSort = sort },
+                            )
+                        }
+                        if (hasVideoOnlyItems || hideVideoOnly) {
+                            item(key = "hide_video_only") {
+                                GrabberChip(
+                                    label = if (hideVideoOnly) "Showing with audio" else "Hide video-only",
+                                    selected = hideVideoOnly,
+                                    compact = true,
+                                    accentColor = myColors.warning,
+                                    onClick = { hideVideoOnly = !hideVideoOnly },
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                } else {
+                    Spacer(Modifier.height(12.dp))
                 }
-            } else {
-                LazyColumn {
-                    items(grouped) { (title, groupItems) ->
-                        val first = groupItems.first()
+
+                when {
+                    items.isEmpty() -> {
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = mySpacings.mediumSpace, vertical = mySpacings.smallSpace)
-                                .background(myColors.surface / 0.6f, myShapes.defaultRounded)
-                                .padding(mySpacings.mediumSpace)
+                                .padding(horizontal = mySpacings.largeSpace, vertical = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(6.dp))
-                            if (first.isStream) {
-                                Text("Stream qualities", color = myColors.onSurface / 0.7f)
-                                Spacer(Modifier.height(6.dp))
-                                groupItems.forEach { item ->
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clickable { onDownloadOne(item.url) }
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        MyIcon(MyIcons.download, null, Modifier.size(16.dp))
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(item.quality)
-                                        Spacer(Modifier.weight(1f))
-                                        val durationLabel = prettyDuration(item.durationSeconds)
-                                        val suffix = if (durationLabel.isNotEmpty()) {
-                                            "${prettyValue(item.size)} • ${prettyParts(item.partsCount)} • $durationLabel"
-                                        } else {
-                                            "${prettyValue(item.size)} • ${prettyParts(item.partsCount)}"
-                                        }
-                                        Text(suffix, color = myColors.onSurface / 0.7f)
-                                    }
-                                }
-                            } else {
-                                Text("Quality: ${prettyValue(first.quality)}", color = myColors.onSurface / 0.7f)
-                                Text("Size: ${prettyValue(first.size)}", color = myColors.onSurface / 0.7f)
-                                Spacer(Modifier.height(8.dp))
-                                ActionButton(
-                                    text = myStringResource(Res.string.download),
-                                    onClick = { onDownloadOne(first.url) },
-                                    start = {
-                                        MyIcon(MyIcons.download, null, Modifier.size(mySpacings.iconSize))
-                                        Spacer(Modifier.width(8.dp))
-                                    }
+                            MyIcon(
+                                MyIcons.videoFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(36.dp),
+                                tint = myColors.onSurface / 0.35f,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                "No downloadable links yet",
+                                fontSize = myTextSizes.base,
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "Play the video on the page, tap Refresh, or use yt-dlp above to extract direct links for Neo Downloader.",
+                                fontSize = myTextSizes.sm,
+                                color = myColors.onSurface / 0.65f,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+
+                    groups.isEmpty() -> {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = mySpacings.largeSpace, vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                "No links match this filter.",
+                                fontSize = myTextSizes.base,
+                                color = myColors.onSurface / 0.75f,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            ActionButton(
+                                text = "Show all links",
+                                onClick = {
+                                    selectedFilter = GrabberFilter.ALL
+                                    hideVideoOnly = false
+                                },
+                            )
+                        }
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            contentPadding = PaddingValues(bottom = mySpacings.mediumSpace),
+                        ) {
+                            items(groups, key = { it.key }) { group ->
+                                GrabberGroupCard(
+                                    group = group,
+                                    onDownloadOne = onDownloadOne,
                                 )
                             }
                         }
@@ -617,6 +719,454 @@ private fun GrabberSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun YtDlpExtractBar(
+    state: YtDlpExtractState,
+    enabled: Boolean,
+    onExtract: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = myShapes.defaultRounded
+    when {
+        state.isLoading -> {
+            Row(
+                modifier = modifier
+                    .clip(shape)
+                    .background(myColors.primary / 0.12f)
+                    .border(1.dp, myColors.primary / 0.35f, shape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LoadingIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = myColors.primary,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = state.statusText ?: "Extracting links with yt-dlp...",
+                        fontSize = myTextSizes.sm,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Links only • Downloads use Neo engine",
+                        fontSize = myTextSizes.xs,
+                        color = myColors.onSurface / 0.65f,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                GrabberPillAction(
+                    text = "Cancel",
+                    color = myColors.error,
+                    onClick = onCancel,
+                )
+            }
+        }
+
+        state.error != null -> {
+            Row(
+                modifier = modifier
+                    .clip(shape)
+                    .background(myColors.error / 0.1f)
+                    .border(1.dp, myColors.error / 0.35f, shape)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MyIcon(
+                    MyIcons.info,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = myColors.error,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "yt-dlp couldn't extract links",
+                        fontSize = myTextSizes.sm,
+                        fontWeight = FontWeight.Medium,
+                        color = myColors.error,
+                    )
+                    Text(
+                        text = state.error,
+                        fontSize = myTextSizes.xs,
+                        color = myColors.onSurface / 0.75f,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                GrabberPillAction(
+                    text = "Retry",
+                    color = myColors.primary,
+                    onClick = onExtract,
+                )
+            }
+        }
+
+        state.extractedCount > 0 -> {
+            Row(
+                modifier = modifier
+                    .clip(shape)
+                    .background(myColors.success / 0.1f)
+                    .border(1.dp, myColors.success / 0.35f, shape)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MyIcon(
+                    MyIcons.check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = myColors.success,
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "yt-dlp added ${state.extractedCount} ${if (state.extractedCount == 1) "link" else "links"}",
+                        fontSize = myTextSizes.sm,
+                        fontWeight = FontWeight.Medium,
+                        color = myColors.success,
+                    )
+                    Text(
+                        text = "Downloads run through Neo Downloader",
+                        fontSize = myTextSizes.xs,
+                        color = myColors.onSurface / 0.65f,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                GrabberPillAction(
+                    text = "Re-run",
+                    color = myColors.primary,
+                    onClick = onExtract,
+                )
+            }
+        }
+
+        else -> {
+            Row(
+                modifier = modifier
+                    .clip(shape)
+                    .background(
+                        if (enabled) myColors.primary / 0.12f else myColors.onSurface / 0.05f
+                    )
+                    .border(
+                        1.dp,
+                        if (enabled) myColors.primary / 0.35f else myColors.onSurface / 0.12f,
+                        shape,
+                    )
+                    .clickable(enabled = enabled, onClick = onExtract)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (enabled) myColors.primary / 0.18f else myColors.onSurface / 0.08f
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MyIcon(
+                        MyIcons.fast,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (enabled) myColors.primary else myColors.onSurface / 0.4f,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = "Extract links with yt-dlp",
+                        fontSize = myTextSizes.sm,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (enabled) myColors.onSurface else myColors.onSurface / 0.45f,
+                    )
+                    Text(
+                        text = if (enabled) {
+                            "Finds HD video & audio links for Neo Downloader"
+                        } else {
+                            "Open a website page to extract links"
+                        },
+                        fontSize = myTextSizes.xs,
+                        color = myColors.onSurface / 0.65f,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (enabled) {
+                    Spacer(Modifier.width(8.dp))
+                    MyIcon(
+                        MyIcons.next,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = myColors.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GrabberGroupCard(
+    group: GrabberGroup,
+    onDownloadOne: (String) -> Unit,
+) {
+    val cardShape = myShapes.defaultRounded
+    val headerIcon = when (group.primaryKind) {
+        GrabberMediaKind.VIDEO -> MyIcons.videoFile
+        GrabberMediaKind.AUDIO -> MyIcons.musicFile
+        GrabberMediaKind.STREAM -> MyIcons.link
+        GrabberMediaKind.FILE -> MyIcons.file
+    }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = mySpacings.mediumSpace, vertical = 5.dp)
+            .clip(cardShape)
+            .background(myColors.onSurface / 0.04f)
+            .border(1.dp, myColors.onSurface / 0.1f, cardShape)
+            .padding(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MyIcon(
+                headerIcon,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = myColors.primary,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = group.title,
+                fontSize = myTextSizes.sm,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (group.source == GrabberItemSource.YTDLP) {
+                GrabberPillBadge("yt-dlp", myColors.primary)
+            }
+            if (group.primaryKind == GrabberMediaKind.STREAM) {
+                GrabberPillBadge("HLS", myColors.warning)
+            }
+            if (group.items.size > 1) {
+                Text(
+                    text = "${group.items.size} options • best first",
+                    fontSize = myTextSizes.xs,
+                    color = myColors.onSurface / 0.6f,
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        group.items.forEachIndexed { index, item ->
+            if (index > 0) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(myColors.onSurface / 0.08f)
+                )
+            }
+            GrabberItemRow(
+                item = item,
+                onDownload = { onDownloadOne(item.url) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun GrabberItemRow(
+    item: GrabberDetectedItem,
+    onDownload: () -> Unit,
+) {
+    val qualityText = item.quality
+        .takeIf { it.isNotBlank() && !it.equals("Unknown", ignoreCase = true) }
+        ?: when (item.mediaKind) {
+            GrabberMediaKind.AUDIO -> "Audio"
+            GrabberMediaKind.VIDEO -> "Video"
+            GrabberMediaKind.STREAM -> "Stream"
+            GrabberMediaKind.FILE -> "File"
+        }
+    val (streamBadgeLabel, streamBadgeColor) = when {
+        item.hasVideo && item.hasAudio -> "Video+Audio" to myColors.success
+        item.hasVideo && !item.hasAudio -> "Video only" to myColors.warning
+        !item.hasVideo && item.hasAudio -> "Audio only" to myColors.primary
+        else -> "File" to (myColors.onSurface / 0.7f)
+    }
+    val metaLine = buildGrabberMetaLine(item)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onDownload)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(myColors.primary / 0.14f),
+            contentAlignment = Alignment.Center,
+        ) {
+            MyIcon(
+                MyIcons.download,
+                contentDescription = "Download",
+                modifier = Modifier.size(16.dp),
+                tint = myColors.primary,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = qualityText,
+                    fontSize = myTextSizes.sm,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                GrabberPillBadge(streamBadgeLabel, streamBadgeColor)
+                item.formatLabel?.takeIf { it.isNotBlank() }?.let { fmt ->
+                    GrabberPillBadge(fmt, myColors.onSurface / 0.75f)
+                }
+            }
+            if (metaLine.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = metaLine,
+                    fontSize = myTextSizes.xs,
+                    color = myColors.onSurface / 0.65f,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun buildGrabberMetaLine(item: GrabberDetectedItem): String {
+    val parts = mutableListOf<String>()
+    val size = item.size.trim()
+    if (size.isNotBlank() && !size.equals("Unknown", ignoreCase = true) && size != "—") {
+        parts += size
+    }
+    val duration = formatGrabberDuration(item.durationSeconds)
+    if (duration.isNotBlank()) {
+        parts += duration
+    }
+    item.partsCount?.takeIf { it > 0 }?.let {
+        parts += "$it parts"
+    }
+    return parts.joinToString(" • ")
+}
+
+@Composable
+private fun GrabberChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    compact: Boolean = false,
+    accentColor: Color = myColors.primary,
+) {
+    val shape = RoundedCornerShape(50)
+    val bgColor = if (selected) accentColor / 0.18f else myColors.onSurface / 0.05f
+    val borderColor = if (selected) accentColor / 0.65f else myColors.onSurface / 0.14f
+    val textColor = if (selected) accentColor else myColors.onSurface / 0.8f
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+            .clickable(onClick = onClick)
+            .padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 5.dp else 6.dp,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = if (compact) myTextSizes.xs else myTextSizes.sm,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun GrabberPillBadge(
+    text: String,
+    color: Color,
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(color / 0.14f)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = myTextSizes.xs,
+            fontWeight = FontWeight.Medium,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun GrabberPillAction(
+    text: String,
+    color: Color,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(color / 0.14f)
+            .border(1.dp, color / 0.45f, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            fontSize = myTextSizes.xs,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -631,6 +1181,9 @@ private fun GrabberBulkDownloadSheet(
     onDismissRequest: () -> Unit,
     onDownloadSelected: () -> Unit,
 ) {
+    val sortedItems = remember(items) {
+        items.sortedWith(grabberItemComparator(GrabberSort.BEST_QUALITY))
+    }
     val responsiveState = rememberResponsiveDialogState(visible)
     LaunchedEffect(visible) {
         if (visible) responsiveState.show() else responsiveState.hide()
@@ -645,7 +1198,7 @@ private fun GrabberBulkDownloadSheet(
                     headerTitle = { SheetTitle("Download All") },
                     headerActions = {
                         TransparentIconActionButton(
-                            MyIcons.check,
+                            MyIcons.selectAll,
                             Res.string.select_all.asStringSource(),
                         ) { onSelectAll() }
                         TransparentIconActionButton(
@@ -660,48 +1213,98 @@ private fun GrabberBulkDownloadSheet(
                 )
             }
         ) {
-            Column(Modifier.fillMaxWidth()) {
-                LazyColumn(
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    items(items) { item ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onToggle(item.url) }
-                                .padding(horizontal = mySpacings.mediumSpace, vertical = mySpacings.smallSpace),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CheckBox(
-                                value = item.url in selectedUrls,
-                                onValueChange = { onToggle(item.url) },
-                            )
-                            Spacer(Modifier.width(mySpacings.mediumSpace))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "Quality: ${item.quality}  •  Size: ${item.size}  •  Parts: ${item.partsCount ?: "—"}",
-                                    color = myColors.onSurface / 0.7f,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 520.dp)
+            ) {
+                if (sortedItems.isEmpty()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(mySpacings.largeSpace),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "No links available to download.",
+                            color = myColors.onSurface / 0.7f,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
+                        items(sortedItems, key = { it.url }) { item ->
+                            val metaLine = buildGrabberMetaLine(item)
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggle(item.url) }
+                                    .padding(horizontal = mySpacings.mediumSpace, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CheckBox(
+                                    value = item.url in selectedUrls,
+                                    onValueChange = { onToggle(item.url) },
                                 )
+                                Spacer(Modifier.width(mySpacings.mediumSpace))
+                                Column(Modifier.weight(1f)) {
+                                    Text(
+                                        item.name,
+                                        fontSize = myTextSizes.sm,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (item.source == GrabberItemSource.YTDLP) {
+                                            GrabberPillBadge("yt-dlp", myColors.primary)
+                                        }
+                                        val qualityText = item.quality.takeIf {
+                                            it.isNotBlank() && !it.equals("Unknown", ignoreCase = true)
+                                        }
+                                        if (qualityText != null) {
+                                            GrabberPillBadge(qualityText, myColors.success)
+                                        }
+                                        item.formatLabel?.takeIf { it.isNotBlank() }?.let { fmt ->
+                                            GrabberPillBadge(fmt, myColors.onSurface / 0.75f)
+                                        }
+                                        if (item.isVideoOnly) {
+                                            GrabberPillBadge("Video only", myColors.warning)
+                                        }
+                                    }
+                                    if (metaLine.isNotBlank()) {
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            metaLine,
+                                            fontSize = myTextSizes.xs,
+                                            color = myColors.onSurface / 0.65f,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+                    Spacer(Modifier.height(mySpacings.smallSpace))
+                    ActionButton(
+                        text = "Download Selected (${selectedUrls.size})",
+                        onClick = onDownloadSelected,
+                        enabled = selectedUrls.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = mySpacings.mediumSpace, vertical = mySpacings.smallSpace),
+                        start = {
+                            MyIcon(MyIcons.download, null, Modifier.size(mySpacings.iconSize))
+                            Spacer(Modifier.width(mySpacings.smallSpace))
+                        }
+                    )
                 }
-                Spacer(Modifier.height(mySpacings.mediumSpace))
-                ActionButton(
-                    text = "Download Selected (${selectedUrls.size})",
-                    onClick = onDownloadSelected,
-                    enabled = selectedUrls.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = mySpacings.mediumSpace, vertical = mySpacings.smallSpace),
-                    start = {
-                        MyIcon(MyIcons.download, null, Modifier.size(mySpacings.iconSize))
-                        Spacer(Modifier.width(mySpacings.smallSpace))
-                    }
-                )
             }
         }
     }

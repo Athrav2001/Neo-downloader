@@ -27,7 +27,24 @@ data class GrabberDetectedItem(
     val isStream: Boolean,
     val partsCount: Int? = null,
     val durationSeconds: Double? = null,
-)
+    val mediaKind: GrabberMediaKind = GrabberMediaKind.FILE,
+    val source: GrabberItemSource = GrabberItemSource.SNIFFED,
+    val sizeBytes: Long? = null,
+    val qualityScore: Int = 0,
+    val formatLabel: String? = null,
+    val hasVideo: Boolean = true,
+    val hasAudio: Boolean = true,
+    val groupTitle: String? = null,
+) {
+    val isVideoOnly: Boolean
+        get() = hasVideo && !hasAudio
+
+    val resolvedQualityScore: Int
+        get() = if (qualityScore > 0) qualityScore else parseGrabberQualityScore(quality)
+
+    val resolvedSizeBytes: Long
+        get() = sizeBytes ?: parseGrabberSizeBytes(size) ?: 0L
+}
 
 data class NDMWebRequest(
     val url: String,
@@ -104,16 +121,36 @@ class DownloadInterceptor(
                 )
             }
         val items = requests.map { webRequest ->
-                GrabberDetectedItem(
-                    url = webRequest.url,
-                    name = extractName(webRequest.url),
-                    size = extractPossibleSizeFromUrl(webRequest.url),
-                    quality = extractQuality(webRequest.url),
-                    isStream = isStreamUrl(webRequest.url),
-                    partsCount = null,
-                    durationSeconds = null,
-                )
-            }
+            val quality = extractQuality(webRequest.url)
+            val isStream = isStreamUrl(webRequest.url)
+            val ext = extractUrlExtension(webRequest.url)
+            val sizeLabel = extractPossibleSizeFromUrl(webRequest.url)
+            val mediaKind = classifyGrabberMediaKind(
+                url = webRequest.url,
+                ext = ext,
+                isStream = isStream,
+            )
+            GrabberDetectedItem(
+                url = webRequest.url,
+                name = extractName(webRequest.url),
+                size = sizeLabel,
+                quality = quality,
+                isStream = isStream,
+                partsCount = null,
+                durationSeconds = null,
+                mediaKind = mediaKind,
+                source = GrabberItemSource.SNIFFED,
+                sizeBytes = parseGrabberSizeBytes(sizeLabel),
+                qualityScore = parseGrabberQualityScore(quality),
+                formatLabel = when {
+                    isStream -> "HLS"
+                    ext.isNotBlank() -> ext.uppercase(Locale.US)
+                    else -> null
+                },
+                hasVideo = mediaKind != GrabberMediaKind.AUDIO && mediaKind != GrabberMediaKind.FILE,
+                hasAudio = mediaKind != GrabberMediaKind.FILE,
+            )
+        }
 
         if (items.isEmpty()) return
         mergeDetectedItems(tab.tabId, items)
@@ -126,11 +163,27 @@ class DownloadInterceptor(
         }
     }
 
+    fun registerExtractedItems(
+        tabId: NDMBrowserTabId,
+        extracted: List<ExtractedGrabberCandidate>,
+    ) {
+        if (extracted.isEmpty()) return
+        val extractedRequests = extracted.map { candidate ->
+            NDMWebRequest(
+                url = candidate.item.url,
+                headers = candidate.headers,
+                page = candidate.pageUrl,
+            )
+        }
+        mergeDetectedRequests(tabId, extractedRequests)
+        mergeDetectedItems(tabId, extracted.map { it.item })
+    }
+
     fun getDetectedItems(tabId: NDMBrowserTabId): List<GrabberDetectedItem> {
         return detectedByTab[tabId]
             ?.values
             ?.toList()
-            ?.sortedBy { it.name.lowercase(Locale.US) }
+            ?.sortedWith(grabberItemComparator(GrabberSort.BEST_QUALITY))
             .orEmpty()
     }
 
@@ -149,7 +202,10 @@ class DownloadInterceptor(
     ) {
         val downloads = urls
             .distinct()
-            .filter(::isUsefulDownloadUrl)
+            .filter { url ->
+                HttpUrlUtils.isValidUrl(url) &&
+                    (getDetectedRequest(tab.tabId, url) != null || isUsefulDownloadUrl(url))
+            }
             .map { url ->
                 getDetectedRequest(tab.tabId, url) ?: getWebRequestOrDefault(
                     url = url,
@@ -425,6 +481,13 @@ class DownloadInterceptor(
                 isStream = true,
                 partsCount = stats.partsCount,
                 durationSeconds = stats.durationSeconds,
+                mediaKind = GrabberMediaKind.STREAM,
+                source = GrabberItemSource.SNIFFED,
+                sizeBytes = sizeBytes,
+                qualityScore = parseGrabberQualityScore(variant.quality),
+                formatLabel = "HLS",
+                hasVideo = true,
+                hasAudio = true,
             )
             if (!variant.quality.equals("Unknown", ignoreCase = true)) {
                 val current = bestByQuality[variant.quality]
@@ -469,7 +532,10 @@ class DownloadInterceptor(
                     }
                     if (sizeBytes != null) {
                         val current = detectedByTab[tabId]?.get(request.url) ?: return@launch
-                        val updated = current.copy(size = formatBytes(sizeBytes))
+                        val updated = current.copy(
+                            size = formatBytes(sizeBytes),
+                            sizeBytes = sizeBytes,
+                        )
                         if (updated != current) {
                             mergeDetectedItems(tabId, listOf(updated))
                         }
@@ -665,13 +731,21 @@ class DownloadInterceptor(
         val tabMap = detectedByTab.getOrPut(tabId) { ConcurrentHashMap() }
         var changed = false
         items.forEach { item ->
-            if (tabMap[item.url] != item) {
+            val existing = tabMap[item.url]
+            // Never let a later sniffed item downgrade richer yt-dlp metadata for the same URL
+            if (existing?.source == GrabberItemSource.YTDLP && item.source == GrabberItemSource.SNIFFED) {
+                return@forEach
+            }
+            if (existing != item) {
                 tabMap[item.url] = item
                 changed = true
             }
         }
         if (changed) {
-            onDetectedListUpdated(tabId, tabMap.values.toList())
+            onDetectedListUpdated(
+                tabId,
+                tabMap.values.toList().sortedWith(grabberItemComparator(GrabberSort.BEST_QUALITY)),
+            )
         }
     }
 
@@ -714,6 +788,7 @@ class DownloadInterceptor(
                 suggestedName = buildSuggestedName(
                     url = webRequest.url,
                     pageTitle = pageTitle,
+                    detectedItem = detectedItem,
                 ),
                 prefetchedSizeLabel = detectedItem?.size,
                 prefetchedPartsCount = detectedItem?.partsCount,
@@ -725,7 +800,11 @@ class DownloadInterceptor(
     private fun buildSuggestedName(
         url: String,
         pageTitle: String?,
+        detectedItem: GrabberDetectedItem? = null,
     ): String? {
+        if (detectedItem?.source == GrabberItemSource.YTDLP && detectedItem.name.isNotBlank()) {
+            return detectedItem.name
+        }
         val title = pageTitle?.trim().orEmpty().takeIf { it.isNotBlank() } ?: return null
         val quality = extractQuality(url).takeIf { it != "Unknown" }
         val base = if (quality != null && !title.contains(quality, ignoreCase = true)) {
@@ -760,13 +839,15 @@ class DownloadInterceptor(
     private fun buildDownloadHeaders(request: NDMWebRequest): Map<String, String> {
         val headers = request.headers.toMutableMap()
         val referer = request.page ?: request.url
-        headers.putIfAbsent("Referer", referer)
+        if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+            headers["Referer"] = referer
+        }
         val origin = runCatching {
             val u = URL(referer)
             "${u.protocol}://${u.host}" + if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
         }.getOrNull()
-        if (origin != null) {
-            headers.putIfAbsent("Origin", origin)
+        if (origin != null && headers.keys.none { it.equals("Origin", ignoreCase = true) }) {
+            headers["Origin"] = origin
         }
         return headers.toMap()
     }
