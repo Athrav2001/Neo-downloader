@@ -162,6 +162,10 @@ class HttpPartDownloader(
         return if (maxEnd < partTo) maxEnd else partTo
     }
 
+    override fun shouldContinueAfterEof(totalReadCount: Long): Boolean {
+        return !part.isBlind && !part.isCompleted && totalReadCount > 0L
+    }
+
     //should be sync with part split lock
     fun splitPart(): RangedPart? {
         return partSplitSupport.splitPart()

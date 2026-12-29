@@ -287,6 +287,8 @@ abstract class PartDownloader<
         _statusFlow.value = partDownloadStatus
     }
 
+    protected open fun shouldContinueAfterEof(totalReadCount: Long): Boolean = false
+
     @HeavyCall
     private fun copyDataSync(source: Source, destWriter: DestWriter): Boolean {
 //        println("copying range to file --- ${part.current}-${part.to}")
@@ -327,7 +329,7 @@ abstract class PartDownloader<
 //                "read count $readCount is bigger than homMuchReadFromBuffer $homMuchReadFromBuffer"
 //            }
             if (readCount == -1L) {
-                if (!part.isBlind && !part.isCompleted && totalReadCount > 0L) {
+                if (shouldContinueAfterEof(totalReadCount)) {
                     // Server closed at a sequential chunk boundary (e.g. 10 MiB googlevideo chunk).
                     // Return true so start() seamlessly fetches the next chunk from part.current.
                     tries = 0
