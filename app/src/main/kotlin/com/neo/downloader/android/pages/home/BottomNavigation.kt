@@ -50,27 +50,34 @@ fun BottomNavigation(
     val filterMode = component.filterMode.value
     Row(
         modifier
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val shape = myShapes.defaultRounded
+        val pillShape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+        val borderColor = if (myColors.isLight) {
+            myColors.onSurface / 0.12f
+        } else {
+            myColors.primary / 0.28f
+        }
+        val barBackground = if (myColors.isLight) {
+            myColors.surface.copy(alpha = 0.94f)
+        } else {
+            myColors.surface.copy(alpha = 0.92f)
+        }
         Box(
             Modifier
                 .weight(1f)
                 .height(IntrinsicSize.Max)
                 .shadow(
-                    elevation = if (myColors.isLight) 6.dp else 14.dp,
-                    shape = shape,
-                    ambientColor = if (myColors.isLight) myColors.onBackground / 0.06f else myColors.glowColor,
-                    spotColor = if (myColors.isLight) myColors.onBackground / 0.06f else myColors.glowColor,
+                    elevation = if (myColors.isLight) 8.dp else 16.dp,
+                    shape = pillShape,
+                    ambientColor = if (myColors.isLight) myColors.onBackground / 0.08f else myColors.glowColor,
+                    spotColor = if (myColors.isLight) myColors.onBackground / 0.08f else myColors.glowColor,
                 )
-                .clip(shape)
-                .border(
-                    1.dp,
-                    if (myColors.isLight) myColors.onSurface / 0.10f else myColors.primary / 0.35f,
-                    shape
-                )
-                .background(myColors.surface)
+                .clip(pillShape)
+                .border(1.dp, borderColor, pillShape)
+                .background(barBackground)
+                .padding(horizontal = 6.dp, vertical = 4.dp)
         ) {
             Row(
                 Modifier
@@ -84,20 +91,15 @@ fun BottomNavigation(
                     onClick = component::openBrowser,
                     modifier = Modifier.weight(1f),
                     isSelected = false,
-                    iconSize = 18.dp,
-                )
-                Spacer(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(1.dp)
-                        .background(myColors.onSurface / 0.1f)
+                    iconSize = 20.dp,
                 )
                 when (filterMode) {
                     is HomeComponent.FilterMode.Queue -> {
                         QueueIndicator(
                             Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
+                                .fillMaxHeight()
+                                .clip(pillShape),
                             filterMode,
                             isSelected = isCategoryFilterMenuShowing,
                         ) {
@@ -110,7 +112,8 @@ fun BottomNavigation(
                             component,
                             Modifier
                                 .weight(1f)
-                                .fillMaxHeight(),
+                                .fillMaxHeight()
+                                .clip(pillShape),
                             filterMode,
                             isSelected = isCategoryFilterMenuShowing,
                             onClick = {
@@ -119,12 +122,6 @@ fun BottomNavigation(
                         )
                     }
                 }
-                Spacer(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(1.dp)
-                        .background(myColors.onSurface / 0.1f)
-                )
                 Box(Modifier.weight(1f)) {
                     RenderAddMenu(component)
                     BottonNavigationItem(
@@ -139,12 +136,6 @@ fun BottomNavigation(
                         isSelected = isShowingAddMenu,
                     )
                 }
-                Spacer(
-                    Modifier
-                        .fillMaxHeight()
-                        .width(1.dp)
-                        .background(myColors.onSurface / 0.1f)
-                )
                 Box(Modifier.weight(1f)) {
                     RenderMainMenu(component)
                     BottonNavigationItem(
@@ -173,19 +164,27 @@ private fun BottonNavigationItem(
     isSelected: Boolean,
     iconSize: androidx.compose.ui.unit.Dp = BottomNavigationConstants.DEFAULT_ICON_SIZE.dp,
 ) {
+    val pillShape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
     Box(
-        modifier = modifier,
+        modifier = modifier
+            .padding(horizontal = 2.dp, vertical = 2.dp)
+            .clip(pillShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        MyIcon(
-            icon = icon,
-            contentDescription = contentDescription.rememberString(),
-            modifier = Modifier
-                .clickable(onClick = onClick)
-                .padding(BottomNavigationConstants.DEFAULT_ICON_PADDING.dp)
-                .size(iconSize)
-        )
         BottomNavigationSelectedIndicator(isSelected)
+        Box(
+            modifier = Modifier
+                .size(48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            MyIcon(
+                icon = icon,
+                contentDescription = contentDescription.rememberString(),
+                modifier = Modifier.size(iconSize),
+                tint = if (isSelected) myColors.onPrimary else myColors.onSurface,
+            )
+        }
     }
 }
 
@@ -194,23 +193,14 @@ fun BoxScope.BottomNavigationSelectedIndicator(
     isSelected: Boolean,
 ) {
     if (isSelected) {
+        val pillShape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
         Box(
             Modifier
                 .matchParentSize()
+                .clip(pillShape)
                 .background(
                     Brush.horizontalGradient(
-                        colors = myColors.primaryGradientColors.map { it / 0.15f }
-                    )
-                )
-        )
-        Box(
-            Modifier
-                .matchParentSize()
-                .wrapContentHeight(Alignment.Bottom)
-                .height(1.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        myColors.primaryGradientColors
+                        colors = listOf(myColors.primary, myColors.primaryVariant)
                     )
                 )
         )

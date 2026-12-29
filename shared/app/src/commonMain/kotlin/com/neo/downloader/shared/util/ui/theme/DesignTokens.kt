@@ -79,14 +79,15 @@ object NeoDesignTokens {
         val section: Dp = 28.dp
     }
 
-    // Shared corner radius tokens
+    // Shared corner radius tokens (Story Studio geometry)
     object Radii {
         val chip: Dp = 999.dp
-        val badge: Dp = 8.dp
-        val control: Dp = 12.dp
-        val card: Dp = 16.dp
-        val navBar: Dp = 20.dp
-        val sheet: Dp = 24.dp
+        val badge: Dp = 10.dp
+        val control: Dp = 14.dp
+        val card: Dp = 26.dp
+        val carouselCard: Dp = 28.dp
+        val navBar: Dp = 999.dp
+        val sheet: Dp = 32.dp
     }
 
     // Shared border widths

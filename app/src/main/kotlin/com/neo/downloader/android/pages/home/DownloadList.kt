@@ -19,6 +19,7 @@ import com.neo.downloader.shared.util.FileIconProvider
 import com.neo.downloader.shared.util.ui.WithContentAlpha
 import com.neo.downloader.shared.util.ui.myColors
 import com.neo.downloader.monitor.IDownloadItemState
+import com.neo.downloader.monitor.ProcessingDownloadItemState
 import ir.neo.util.compose.resources.myStringResource
 
 
@@ -44,6 +45,7 @@ fun DownloadList(
     }
 
     val isInSelectMode = selectionList.isNotEmpty()
+    val activeItems = downloadList.filterIsInstance<ProcessingDownloadItemState>()
     BackHandler(
         isInSelectMode
     ) {
@@ -55,6 +57,21 @@ fun DownloadList(
             modifier = modifier,
             contentPadding = contentPadding
         ) {
+            if (activeItems.isNotEmpty()) {
+                item(key = "story_studio_active_now_carousel") {
+                    ActiveNowCarousel(
+                        activeItems = activeItems,
+                        onItemClicked = { item ->
+                            if (isInSelectMode) {
+                                val wasInSelections = item.id in selectionList
+                                onItemSelectionChange(item.id, !wasInSelections)
+                            } else {
+                                onItemClicked(item)
+                            }
+                        },
+                    )
+                }
+            }
             itemsIndexed(
                 items = downloadList,
                 key = { _, item -> item.id }

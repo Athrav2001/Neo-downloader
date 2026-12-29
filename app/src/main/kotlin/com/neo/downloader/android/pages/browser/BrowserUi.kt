@@ -1652,10 +1652,12 @@ fun AddressBar(
             BrowserBottomBarSlot {
                 Box(
                     modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
                         .clickable {
                             browserComponent.goHome()
-                        }
-                        .padding(12.dp)
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_browser_home_nav),
@@ -1668,8 +1670,9 @@ fun AddressBar(
             BrowserBottomBarSlot {
                 Box(
                     modifier = Modifier
-                        .clickable { isTabListVisible = !isTabListVisible }
-                        .padding(12.dp),
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { isTabListVisible = !isTabListVisible },
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
@@ -1685,7 +1688,7 @@ fun AddressBar(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 1.dp, end = 1.dp),
+                            .padding(top = 6.dp, end = 6.dp),
                     )
                 }
             }

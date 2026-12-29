@@ -131,11 +131,13 @@ fun HomePage(component: HomeComponent) {
 
                     is BaseHomeComponent.Effects.Common.ScrollToDownloadItem -> {
                         val id = effect.downloadId
-                        val positionOrNull = downloadList
+                        val rawPosition = downloadList
                             .indexOfFirst { it.id == id }
                             .takeIf { it != -1 }
+                        val headerOffset = if (downloadList.any { it is com.neo.downloader.monitor.ProcessingDownloadItemState }) 1 else 0
 
-                        positionOrNull?.let { index ->
+                        rawPosition?.let { rawIndex ->
+                            val index = rawIndex + headerOffset
                             if (effect.skipIfVisible) {
                                 val isVisible = lazyListState.layoutInfo.visibleItemsInfo.any {
                                     it.index == index

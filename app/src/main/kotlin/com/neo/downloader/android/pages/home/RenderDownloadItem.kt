@@ -95,7 +95,7 @@ fun RenderDownloadItem(
     fileIconProvider: FileIconProvider,
     modifier: Modifier
 ) {
-    val shape = myShapes.defaultRounded
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp)
     Row(
         modifier
     ) {
