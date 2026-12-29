@@ -93,9 +93,9 @@ class AndroidYtDlpFallbackHandler(
             addOption("--newline")
             addOption("--continue")
             addOption("--no-mtime")
-            addOption("--retries", "10")
-            addOption("--fragment-retries", "10")
-            addOption("--socket-timeout", "20")
+            addOption("--retries", "3")
+            addOption("--fragment-retries", "3")
+            addOption("--socket-timeout", "15")
             addOption("--http-chunk-size", "10M")
             if (!formatId.isNullOrBlank()) {
                 addOption("-f", formatId)

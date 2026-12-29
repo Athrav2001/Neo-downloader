@@ -127,10 +127,14 @@ class HttpDownloadJob(
         downloadItem.startTime = null
         downloadItem.completeTime = null
         downloadItem.useYtDlpFallback = false
+        pairedAudioPrefetchJob?.cancel()
+        pairedAudioPrefetchJob = null
+        prefetchedAudioFile = null
         runCatching {
             val tempFile = getYtDlpTempFile()
             tempFile.delete()
             File(tempFile.parentFile, "${tempFile.name}.part").delete()
+            getPairedAudioTempFile().delete()
         }
         strictDownload = true
         downloadedSizeBeforeRetry = 0 // nothing
@@ -187,6 +191,7 @@ class HttpDownloadJob(
                 createPartDownloaderList()
 //                println("part downloaders created")
                 beginDownloadParts()
+                startPairedAudioPrefetchIfNeeded(newActiveScope)
                 startAutoSaver()
                 downloadItem.status = DownloadStatus.Downloading
                 if (downloadItem.startTime == null) {
@@ -740,6 +745,8 @@ class HttpDownloadJob(
     override suspend fun pause(throwable: Throwable) {
         boot()
         failedDownloadTries = 0
+        pairedAudioPrefetchJob?.cancel()
+        pairedAudioPrefetchJob = null
         YtDlpFallbackBridge.handler?.cancel(ytDlpProcessId)
         YtDlpFallbackBridge.handler?.cancel(ytDlpAudioProcessId)
         cancelRetry()
@@ -747,6 +754,11 @@ class HttpDownloadJob(
         stopAllParts()
         onDownloadCanceled(throwable)
     }
+
+    private var pairedAudioPrefetchJob: Job? = null
+
+    @Volatile
+    private var prefetchedAudioFile: File? = null
 
     private val ytDlpProcessId: String
         get() = "ndm_ytdlp_job_$id"
@@ -776,6 +788,95 @@ class HttpDownloadJob(
         val parent = out.parentFile ?: File(".")
         val ext = out.extension.ifBlank { "mp4" }
         return parent.resolve(".ndm_ytdlp_${id}.$ext")
+    }
+
+    private fun getPairedAudioTempFile(): File {
+        val out = destination.outputFile
+        val parent = out.parentFile ?: File(".")
+        val audioExt = downloadItem.pairedAudioExt
+            ?.trim()
+            ?.trimStart('.')
+            ?.lowercase(Locale.US)
+            ?.takeIf { it.isNotBlank() && it.all(Char::isLetterOrDigit) }
+            ?: "m4a"
+        return parent.resolve(".ndm_paired_audio_${id}.$audioExt")
+    }
+
+    private fun startPairedAudioPrefetchIfNeeded(targetScope: CoroutineScope) {
+        val audioUrl = downloadItem.pairedAudioLink?.takeIf { it.isNotBlank() } ?: return
+        if (pairedAudioPrefetchJob?.isActive == true) return
+        val existing = prefetchedAudioFile
+        if (existing != null && existing.exists() && existing.length() > 0L) return
+        val targetFile = getPairedAudioTempFile()
+        pairedAudioPrefetchJob = targetScope.launch(Dispatchers.IO) {
+            val ok = downloadAudioDirectHttp(
+                audioUrl = audioUrl,
+                tempAudioFile = targetFile,
+                onPercent = null,
+            )
+            if (ok) {
+                prefetchedAudioFile = targetFile
+            }
+        }
+    }
+
+    private suspend fun downloadAudioDirectHttp(
+        audioUrl: String,
+        tempAudioFile: File,
+        onPercent: ((Int) -> Unit)?,
+    ): Boolean {
+        return runCatching {
+            tempAudioFile.parentFile?.mkdirs()
+            val audioCredentials = HttpDownloadCredentials(
+                link = audioUrl,
+                headers = downloadItem.pairedAudioHeaders ?: downloadItem.headers,
+                username = downloadItem.username,
+                password = downloadItem.password,
+                downloadPage = downloadItem.downloadPage,
+                userAgent = downloadItem.userAgent,
+            )
+            client.connect(
+                credentials = audioCredentials,
+                start = null,
+                end = null,
+            ).use { connection ->
+                if (!connection.responseInfo.isSuccessFul) {
+                    return@runCatching false
+                }
+                val totalLength = connection.contentLength.takeIf { it > 0L }
+                    ?: connection.responseInfo.totalLength?.takeIf { it > 0L }
+                    ?: -1L
+                var downloaded = 0L
+                var lastPercent = -1
+                val buffer = Buffer()
+                tempAudioFile.sink().buffer().use { out ->
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val read = connection.source.read(buffer, 64L * 1024L)
+                        if (read == -1L) break
+                        out.write(buffer, read)
+                        downloaded += read
+                        if (onPercent != null && totalLength > 0L) {
+                            val percent = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 99)
+                            if (percent != lastPercent) {
+                                lastPercent = percent
+                                onPercent(percent)
+                            }
+                        }
+                    }
+                    out.flush()
+                }
+                if (totalLength > 0L && downloaded < totalLength) {
+                    tempAudioFile.delete()
+                    return@runCatching false
+                }
+                tempAudioFile.exists() && tempAudioFile.length() > 0L
+            }
+        }.getOrElse { err ->
+            if (ExceptionUtils.isNormalCancellation(err)) throw err
+            runCatching { tempAudioFile.delete() }
+            false
+        }
     }
 
     private fun switchToYtDlpFallback() {
@@ -821,6 +922,7 @@ class HttpDownloadJob(
             saveState()
             onDownloadResumed()
             startAutoSaver()
+            activeDownloadScope?.let(::startPairedAudioPrefetchIfNeeded)
 
             handler.downloadToFile(
                 pageUrl = pageUrl,
@@ -886,70 +988,38 @@ class HttpDownloadJob(
             ?.lowercase(Locale.US)
             ?.takeIf { it.isNotBlank() && it.all(Char::isLetterOrDigit) }
             ?: "m4a"
-        val stamp = System.nanoTime()
-        val tempAudioFile = parent.resolve(".ndm_paired_audio_${id}_${stamp}.$audioExt")
+        val tempAudioFile = getPairedAudioTempFile()
         var tempMergedFile: File? = null
 
         try {
-            _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
             var audioDownloaded = false
-            val skipDirectAudio = (downloadItem.useYtDlpFallback || isGoogleVideoUrl(audioUrl)) && canUseYtDlpAudioFallback()
-            if (!skipDirectAudio) {
-                audioDownloaded = runCatching {
-                    val audioCredentials = HttpDownloadCredentials(
-                        link = audioUrl,
-                        headers = downloadItem.pairedAudioHeaders ?: downloadItem.headers,
-                        username = downloadItem.username,
-                        password = downloadItem.password,
-                        downloadPage = downloadItem.downloadPage,
-                        userAgent = downloadItem.userAgent,
-                    )
-                    client.connect(
-                        credentials = audioCredentials,
-                        start = null,
-                        end = null,
-                    ).use { connection ->
-                        if (!connection.responseInfo.isSuccessFul) {
-                            return@runCatching false
-                        }
-                        val totalLength = connection.contentLength.takeIf { it > 0L }
-                            ?: connection.responseInfo.totalLength?.takeIf { it > 0L }
-                            ?: -1L
-                        var downloaded = 0L
-                        var lastPercent = -1
-                        val buffer = Buffer()
-                        tempAudioFile.sink().buffer().use { out ->
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = connection.source.read(buffer, 64L * 1024L)
-                                if (read == -1L) break
-                                out.write(buffer, read)
-                                downloaded += read
-                                if (totalLength > 0L) {
-                                    val percent = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 99)
-                                    if (percent != lastPercent) {
-                                        lastPercent = percent
-                                        _status.value = DownloadJobStatus.PreparingFile(
-                                            percent = percent,
-                                            label = "Downloading audio...",
-                                        )
-                                    }
-                                }
-                            }
-                            out.flush()
-                        }
-                        if (totalLength > 0L && downloaded < totalLength) {
-                            tempAudioFile.delete()
-                            return@runCatching false
-                        }
-                        tempAudioFile.exists() && tempAudioFile.length() > 0L
-                    }
-                }.getOrElse { err ->
-                    if (ExceptionUtils.isNormalCancellation(err)) throw err
-                    runCatching { tempAudioFile.delete() }
-                    false
-                }
+            // 1. Wait for parallel background audio prefetch if still finishing.
+            val activePrefetch = pairedAudioPrefetchJob
+            if (activePrefetch?.isActive == true) {
+                _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
+                activePrefetch.join()
             }
+            val prefetched = prefetchedAudioFile
+            if (prefetched != null && prefetched.exists() && prefetched.length() > 0L) {
+                audioDownloaded = true
+            }
+
+            // 2. If not prefetched yet (or prefetch failed/truncated), try fast direct HTTP first.
+            if (!audioDownloaded) {
+                _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
+                audioDownloaded = downloadAudioDirectHttp(
+                    audioUrl = audioUrl,
+                    tempAudioFile = tempAudioFile,
+                    onPercent = { percent ->
+                        _status.value = DownloadJobStatus.PreparingFile(
+                            percent = percent,
+                            label = "Downloading audio...",
+                        )
+                    },
+                )
+            }
+
+            // 3. Last resort only: fall back to yt-dlp for audio if direct HTTP failed or was incomplete.
             if (!audioDownloaded && canUseYtDlpAudioFallback()) {
                 val handler = YtDlpFallbackBridge.handler
                 val pageUrl = downloadItem.downloadPage
@@ -1031,6 +1101,8 @@ class HttpDownloadJob(
         } catch (e: Exception) {
             e.printStackTrace()
         } finally {
+            prefetchedAudioFile = null
+            pairedAudioPrefetchJob = null
             runCatching { tempAudioFile.delete() }
             runCatching { tempMergedFile?.delete() }
         }
