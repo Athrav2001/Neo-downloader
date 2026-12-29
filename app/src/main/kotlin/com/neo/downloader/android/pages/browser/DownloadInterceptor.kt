@@ -773,7 +773,8 @@ class DownloadInterceptor(
         webRequest: NDMWebRequest,
         detectedItem: GrabberDetectedItem? = null,
     ): IDownloadCredentials {
-        val effectiveHeaders = buildDownloadHeaders(webRequest)
+        val isYtDlp = detectedItem?.source == GrabberItemSource.YTDLP
+        val effectiveHeaders = buildDownloadHeaders(webRequest, isYtDlp = isYtDlp)
         return if (webRequest.url.lowercase(Locale.US).contains(".m3u8")) {
             HLSDownloadCredentials(
                 link = webRequest.url,
@@ -793,11 +794,18 @@ class DownloadInterceptor(
         }
     }
 
+    private fun isSingleConnectionRecommended(url: String, detectedItem: GrabberDetectedItem?): Boolean {
+        if (detectedItem?.source == GrabberItemSource.YTDLP) return true
+        val host = runCatching { URL(url).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+        return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
+    }
+
     private fun createAddDownloadProps(
         webRequest: NDMWebRequest,
         pageTitle: String?,
         detectedItem: GrabberDetectedItem? = null,
     ): AddDownloadCredentialsInUiProps {
+        val defaultConnections = if (isSingleConnectionRecommended(webRequest.url, detectedItem)) 1 else null
         return AddDownloadCredentialsInUiProps(
             credentials = createCredentialsFor(webRequest, detectedItem),
             extraConfig = AddDownloadCredentialsInUiProps.Configs(
@@ -809,6 +817,7 @@ class DownloadInterceptor(
                 prefetchedSizeLabel = detectedItem?.size,
                 prefetchedPartsCount = detectedItem?.partsCount,
                 prefetchedDurationSeconds = detectedItem?.durationSeconds,
+                preferredConnectionCount = defaultConnections,
             )
         )
     }
@@ -852,18 +861,23 @@ class DownloadInterceptor(
         }
     }
 
-    private fun buildDownloadHeaders(request: NDMWebRequest): Map<String, String> {
+    private fun buildDownloadHeaders(
+        request: NDMWebRequest,
+        isYtDlp: Boolean = false,
+    ): Map<String, String> {
         val headers = request.headers.toMutableMap()
-        val referer = request.page ?: request.url
-        if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
-            headers["Referer"] = referer
-        }
-        val origin = runCatching {
-            val u = URL(referer)
-            "${u.protocol}://${u.host}" + if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
-        }.getOrNull()
-        if (origin != null && headers.keys.none { it.equals("Origin", ignoreCase = true) }) {
-            headers["Origin"] = origin
+        if (!isYtDlp) {
+            val referer = request.page ?: request.url
+            if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                headers["Referer"] = referer
+            }
+            val origin = runCatching {
+                val u = URL(referer)
+                "${u.protocol}://${u.host}" + if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
+            }.getOrNull()
+            if (origin != null && headers.keys.none { it.equals("Origin", ignoreCase = true) }) {
+                headers["Origin"] = origin
+            }
         }
         return headers.toMap()
     }

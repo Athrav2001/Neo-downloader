@@ -27,6 +27,7 @@ import com.neo.downloader.shared.pagemanager.CategoryDialogManager
 import com.neo.downloader.shared.repository.BaseAppRepository
 import com.neo.downloader.shared.storage.BaseAppSettingsStorage
 import com.neo.downloader.shared.storage.ILastSavedLocationsStorage
+import com.neo.downloader.shared.util.perhostsettings.PerHostSettingsItem
 import com.neo.downloader.shared.util.perhostsettings.PerHostSettingsManager
 import com.neo.downloader.shared.util.perhostsettings.getSettingsForURL
 import com.neo.downloader.NewDownloadItemProps
@@ -151,14 +152,20 @@ abstract class BaseAddSingleDownloadComponent(
     }
 
     init {
+        initialCredentials.extraConfig.preferredConnectionCount?.let { count ->
+            downloadInputsComponent.applyHostSettingsToExtraConfig(
+                PerHostSettingsItem(host = "*", threadCount = count)
+            )
+        }
         credentials
             .map { it.link }
             .distinctUntilChanged()
             .debounce(250)
             .onEachLatest { link ->
-                perHostSettingsManager
-                    .getSettingsForURL(link)
-                    ?.let(downloadInputsComponent::applyHostSettingsToExtraConfig)
+                val hostSettings = perHostSettingsManager.getSettingsForURL(link)
+                if (hostSettings != null) {
+                    downloadInputsComponent.applyHostSettingsToExtraConfig(hostSettings)
+                }
             }
             .flowOn(Dispatchers.IO)
             .launchIn(scope)

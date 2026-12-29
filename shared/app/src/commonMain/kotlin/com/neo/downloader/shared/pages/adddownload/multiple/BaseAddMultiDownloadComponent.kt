@@ -22,6 +22,7 @@ import com.neo.downloader.shared.util.category.Category
 import com.neo.downloader.shared.util.category.CategoryItem
 import com.neo.downloader.shared.util.category.CategoryManager
 import com.neo.downloader.shared.util.category.CategorySelectionMode
+import com.neo.downloader.shared.util.perhostsettings.PerHostSettingsItem
 import com.neo.downloader.shared.util.perhostsettings.PerHostSettingsManager
 import com.neo.downloader.shared.util.perhostsettings.getSettingsForURL
 import com.arkivanov.decompose.ComponentContext
@@ -126,6 +127,11 @@ abstract class BaseAddMultiDownloadComponent(
         }.mapNotNull {
             newCheckerWithInputs(it)
                 ?.also { inputComponent ->
+                    it.extraConfig.preferredConnectionCount?.let { count ->
+                        inputComponent.applyHostSettingsToExtraConfig(
+                            PerHostSettingsItem(host = "*", threadCount = count)
+                        )
+                    }
                     val perHostSettingsItem = perHostSettingsManager
                         .getSettingsForURL(it.credentials.link)
                     perHostSettingsItem?.let {
