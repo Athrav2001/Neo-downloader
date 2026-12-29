@@ -44,9 +44,9 @@ class OkHttpHttpDownloaderClient(
                         }
                         downloadCredentials.headers
                             ?.filter {
-                                //OkHttp handles this header and if we override it,
-                                //makes redirected links to have this "Host" instead of their own!, and cause error
-                                !it.key.equals("Host", true)
+                                //OkHttp handles Host and we manage Range per-part,
+                                //so skip both from caller-supplied headers to avoid conflicts.
+                                !it.key.equals("Host", true) && !it.key.equals("Range", true)
                             }
                             ?.forEach { (k, v) ->
                                 header(k, v)

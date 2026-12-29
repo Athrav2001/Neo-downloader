@@ -16,6 +16,13 @@ data class HttpDownloadCredentials(
     override val password: String? = null,
     override val downloadPage: String? = null,
     override val userAgent: String? = null,
+    override val pairedAudioLink: String? = null,
+    override val pairedAudioHeaders: Map<String, String>? = null,
+    override val pairedAudioExt: String? = null,
+    override val ytDlpFormatId: String? = null,
+    override val ytDlpAudioFormatId: String? = null,
+    override val ytDlpUsedCookies: Boolean = false,
+    override val ytDlpInfoJsonPath: String? = null,
 ) : IHttpDownloadCredentials {
     override fun validateCredentials() {
         validate(this)
@@ -47,6 +54,13 @@ data class HttpDownloadCredentials(
                         password = password,
                         downloadPage = downloadPage,
                         userAgent = userAgent,
+                        pairedAudioLink = pairedAudioLink,
+                        pairedAudioHeaders = pairedAudioHeaders,
+                        pairedAudioExt = pairedAudioExt,
+                        ytDlpFormatId = ytDlpFormatId,
+                        ytDlpAudioFormatId = ytDlpAudioFormatId,
+                        ytDlpUsedCookies = ytDlpUsedCookies,
+                        ytDlpInfoJsonPath = ytDlpInfoJsonPath,
                     )
                 }
             }
@@ -61,4 +75,19 @@ data class HttpDownloadCredentials(
     }
 }
 
-interface IHttpDownloadCredentials : IHttpBasedDownloadCredentials
+interface IHttpDownloadCredentials : IHttpBasedDownloadCredentials {
+    val pairedAudioLink: String?
+        get() = null
+    val pairedAudioHeaders: Map<String, String>?
+        get() = null
+    val pairedAudioExt: String?
+        get() = null
+    val ytDlpFormatId: String?
+        get() = null
+    val ytDlpAudioFormatId: String?
+        get() = null
+    val ytDlpUsedCookies: Boolean
+        get() = false
+    val ytDlpInfoJsonPath: String?
+        get() = null
+}

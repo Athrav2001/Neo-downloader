@@ -120,13 +120,15 @@ class WebViewRegistry(
                     false
                 }
             }
-            webView.setDownloadListener { url, userAgent, _, _, _ ->
+            webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 scope.launch(Dispatchers.Main) {
                     browserComponent.downloadInterceptor.onDownloadStart(
-                        url,
-                        userAgent,
-                        webView.originalUrl ?: webView.openedBy,
-                        tab,
+                        url = url,
+                        userAgent = userAgent,
+                        page = webView.originalUrl ?: webView.openedBy,
+                        tab = tab,
+                        contentDisposition = contentDisposition,
+                        mimeType = mimeType,
                     )
                 }
             }
@@ -195,18 +197,28 @@ class NDMWebViewClient(
         }
     }
 
+    @Volatile
+    private var currentPageUrl: String? = null
+
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         if (request != null && isAdBlockEnabled()) {
             if (request.isForMainFrame) {
                 return super.shouldInterceptRequest(view, request)
             }
-            val pageUrlFromHeaders = request.requestHeaders["Referer"]
-                ?: (view as? NDMWebView)?.openedBy
-            if (isCriticalBrowsingRequest(request.url.toString(), pageUrlFromHeaders)) {
+            val requestUrlString = request.url.toString()
+            val ndmWebView = view as? NDMWebView
+            val tabUrl = ndmWebView?.tabId
+                ?.let { browserComponent.getTabById(it)?.tabState?.lastLoadedUrl }
+                ?.takeIf { it.isNotBlank() }
+            val pageUrlFromHeaders = request.requestHeaders["Referer"]?.takeIf { it.isNotBlank() }
+                ?: ndmWebView?.openedBy?.takeIf { it.isNotBlank() }
+                ?: tabUrl
+                ?: currentPageUrl?.takeIf { it.isNotBlank() }
+            if (isCriticalBrowsingRequest(requestUrlString, pageUrlFromHeaders)) {
                 return super.shouldInterceptRequest(view, request)
             }
             val shouldBlock = adBlocker.shouldBlock(
-                requestUrl = request.url.toString(),
+                requestUrl = requestUrlString,
                 pageUrl = pageUrlFromHeaders,
                 isMainFrame = request.isForMainFrame,
                 dynamicHosts = adBlockHosts(),
@@ -257,8 +269,10 @@ class NDMWebViewClient(
             isHostOrSubdomain(reqHost, "gstatic.com") ||
             isHostOrSubdomain(reqHost, "googleapis.com") ||
             isHostOrSubdomain(reqHost, "youtube.com") ||
+            isHostOrSubdomain(reqHost, "youtu.be") ||
             isHostOrSubdomain(reqHost, "googlevideo.com") ||
-            isHostOrSubdomain(reqHost, "ytimg.com")
+            isHostOrSubdomain(reqHost, "ytimg.com") ||
+            isHostOrSubdomain(reqHost, "ggpht.com")
     }
 
     private fun isHostOrSubdomain(host: String, domain: String): Boolean {
@@ -306,7 +320,17 @@ class NDMWebViewClient(
 
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
+        if (!url.isNullOrBlank()) {
+            currentPageUrl = url
+        }
         injectUniversalGrabber(view)
+        if (isAdBlockEnabled()) {
+            val activeUrl = view.url ?: url.orEmpty()
+            val host = runCatching { Uri.parse(activeUrl).host.orEmpty().lowercase(java.util.Locale.US) }.getOrDefault("")
+            if (isHostOrSubdomain(host, "youtube.com") || isHostOrSubdomain(host, "youtu.be")) {
+                view.evaluateJavascript(YOUTUBE_AD_CLEANER_SCRIPT, null)
+            }
+        }
         browserComponent.onTabPageFinished(
             tabId = (view as? NDMWebView)?.tabId,
             url = view.url ?: url,
@@ -364,6 +388,33 @@ class NDMWebViewClient(
             "utf-8",
             ByteArrayInputStream(ByteArray(0)),
         )
+
+        private const val YOUTUBE_AD_CLEANER_SCRIPT = """
+            (function() {
+              if (window.__ndmYtAdCleaner) return;
+              window.__ndmYtAdCleaner = true;
+              const style = document.createElement('style');
+              style.textContent = [
+                'ytd-display-ad-renderer',
+                'ytd-promoted-sparkles-web-renderer',
+                'ytd-companion-slot-renderer',
+                'ytd-ad-slot-renderer',
+                'ytm-promoted-sparkles-web-renderer',
+                'ytm-companion-slot-renderer',
+                'ytm-promoted-video-renderer',
+                'ad-slot-renderer',
+                '.ytp-ad-overlay-container',
+                '.ytp-ad-message-container',
+                '#player-ads',
+                '.video-ads'
+              ].join(',') + '{display:none!important;}';
+              (document.head || document.documentElement).appendChild(style);
+              setInterval(function() {
+                const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+                if (skip) skip.click();
+              }, 800);
+            })();
+        """
 
         private const val UNIVERSAL_GRABBER_SCRIPT = """
             (function() {

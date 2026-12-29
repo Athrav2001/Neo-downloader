@@ -27,7 +27,39 @@ data class GrabberDetectedItem(
     val isStream: Boolean,
     val partsCount: Int? = null,
     val durationSeconds: Double? = null,
-)
+    val mediaKind: GrabberMediaKind = GrabberMediaKind.FILE,
+    val source: GrabberItemSource = GrabberItemSource.SNIFFED,
+    val sizeBytes: Long? = null,
+    val qualityScore: Int = 0,
+    val formatLabel: String? = null,
+    val hasVideo: Boolean = true,
+    val hasAudio: Boolean = true,
+    val groupTitle: String? = null,
+    val pairedAudioUrl: String? = null,
+    val pairedAudioHeaders: Map<String, String>? = null,
+    val pairedAudioExt: String? = null,
+    val ytDlpFormatId: String? = null,
+    val ytDlpAudioFormatId: String? = null,
+    val ytDlpUsedCookies: Boolean = false,
+    val ytDlpInfoJsonPath: String? = null,
+    val vcodec: String? = null,
+    val acodec: String? = null,
+) {
+    val isVideoOnly: Boolean
+        get() = hasVideo && !hasAudio
+
+    val autoMergedWithAudio: Boolean
+        get() = isVideoOnly && !pairedAudioUrl.isNullOrBlank()
+
+    val hasEffectiveAudio: Boolean
+        get() = hasAudio || !pairedAudioUrl.isNullOrBlank()
+
+    val resolvedQualityScore: Int
+        get() = if (qualityScore > 0) qualityScore else parseGrabberQualityScore(quality)
+
+    val resolvedSizeBytes: Long
+        get() = sizeBytes ?: parseGrabberSizeBytes(size) ?: 0L
+}
 
 data class NDMWebRequest(
     val url: String,
@@ -57,14 +89,13 @@ class DownloadInterceptor(
         userAgent: String?,
         page: String?,
         tab: NDMBrowserTab,
+        contentDisposition: String? = null,
+        mimeType: String? = null,
     ) {
         if (url == null) {
             return
         }
         if (!HttpUrlUtils.isValidUrl(url)) {
-            return
-        }
-        if (!isUsefulDownloadUrl(url)) {
             return
         }
         val webRequest = getWebRequestOrDefault(
@@ -76,15 +107,22 @@ class DownloadInterceptor(
         if (!markHandled(webRequest.url)) {
             return
         }
-        onNewDownload(
-            listOf(
-                createAddDownloadProps(
-                    webRequest = webRequest,
-                    pageTitle = tab.tabState.pageTitle,
-                    detectedItem = detectedByTab[tab.tabId]?.get(webRequest.url),
-                )
-            )
+        val guessedName = runCatching {
+            android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != "downloadfile.bin" }
+        val baseProps = createAddDownloadProps(
+            webRequest = webRequest,
+            pageTitle = tab.tabState.pageTitle,
+            detectedItem = detectedByTab[tab.tabId]?.get(webRequest.url),
         )
+        val finalProps = if (guessedName != null) {
+            baseProps.copy(
+                extraConfig = baseProps.extraConfig.copy(suggestedName = guessedName)
+            )
+        } else {
+            baseProps
+        }
+        onNewDownload(listOf(finalProps))
     }
 
     fun onDetectedLinks(
@@ -104,16 +142,36 @@ class DownloadInterceptor(
                 )
             }
         val items = requests.map { webRequest ->
-                GrabberDetectedItem(
-                    url = webRequest.url,
-                    name = extractName(webRequest.url),
-                    size = extractPossibleSizeFromUrl(webRequest.url),
-                    quality = extractQuality(webRequest.url),
-                    isStream = isStreamUrl(webRequest.url),
-                    partsCount = null,
-                    durationSeconds = null,
-                )
-            }
+            val quality = extractQuality(webRequest.url)
+            val isStream = isStreamUrl(webRequest.url)
+            val ext = extractUrlExtension(webRequest.url)
+            val sizeLabel = extractPossibleSizeFromUrl(webRequest.url)
+            val mediaKind = classifyGrabberMediaKind(
+                url = webRequest.url,
+                ext = ext,
+                isStream = isStream,
+            )
+            GrabberDetectedItem(
+                url = webRequest.url,
+                name = extractName(webRequest.url),
+                size = sizeLabel,
+                quality = quality,
+                isStream = isStream,
+                partsCount = null,
+                durationSeconds = null,
+                mediaKind = mediaKind,
+                source = GrabberItemSource.SNIFFED,
+                sizeBytes = parseGrabberSizeBytes(sizeLabel),
+                qualityScore = parseGrabberQualityScore(quality),
+                formatLabel = when {
+                    isStream -> "HLS"
+                    ext.isNotBlank() -> ext.uppercase(Locale.US)
+                    else -> null
+                },
+                hasVideo = mediaKind != GrabberMediaKind.AUDIO && mediaKind != GrabberMediaKind.FILE,
+                hasAudio = mediaKind != GrabberMediaKind.FILE,
+            )
+        }
 
         if (items.isEmpty()) return
         mergeDetectedItems(tab.tabId, items)
@@ -126,11 +184,27 @@ class DownloadInterceptor(
         }
     }
 
+    fun registerExtractedItems(
+        tabId: NDMBrowserTabId,
+        extracted: List<ExtractedGrabberCandidate>,
+    ) {
+        if (extracted.isEmpty()) return
+        val extractedRequests = extracted.map { candidate ->
+            NDMWebRequest(
+                url = candidate.item.url,
+                headers = candidate.headers,
+                page = candidate.pageUrl,
+            )
+        }
+        mergeDetectedRequests(tabId, extractedRequests)
+        mergeDetectedItems(tabId, extracted.map { it.item })
+    }
+
     fun getDetectedItems(tabId: NDMBrowserTabId): List<GrabberDetectedItem> {
         return detectedByTab[tabId]
             ?.values
             ?.toList()
-            ?.sortedBy { it.name.lowercase(Locale.US) }
+            ?.sortedWith(grabberItemComparator(GrabberSort.BEST_QUALITY))
             .orEmpty()
     }
 
@@ -149,7 +223,10 @@ class DownloadInterceptor(
     ) {
         val downloads = urls
             .distinct()
-            .filter(::isUsefulDownloadUrl)
+            .filter { url ->
+                HttpUrlUtils.isValidUrl(url) &&
+                    (getDetectedRequest(tab.tabId, url) != null || isUsefulDownloadUrl(url))
+            }
             .map { url ->
                 getDetectedRequest(tab.tabId, url) ?: getWebRequestOrDefault(
                     url = url,
@@ -264,6 +341,9 @@ class DownloadInterceptor(
             .substringBefore('?')
             .lowercase(Locale.US)
         val fileName = path.substringAfterLast('/', "")
+        if (fileName in IGNORED_UI_AUDIO_FILES) {
+            return false
+        }
         val ext = fileName.substringAfterLast('.', "")
 
         // keep HLS playlists even if URL is non-standard.
@@ -425,6 +505,13 @@ class DownloadInterceptor(
                 isStream = true,
                 partsCount = stats.partsCount,
                 durationSeconds = stats.durationSeconds,
+                mediaKind = GrabberMediaKind.STREAM,
+                source = GrabberItemSource.SNIFFED,
+                sizeBytes = sizeBytes,
+                qualityScore = parseGrabberQualityScore(variant.quality),
+                formatLabel = "HLS",
+                hasVideo = true,
+                hasAudio = true,
             )
             if (!variant.quality.equals("Unknown", ignoreCase = true)) {
                 val current = bestByQuality[variant.quality]
@@ -469,7 +556,10 @@ class DownloadInterceptor(
                     }
                     if (sizeBytes != null) {
                         val current = detectedByTab[tabId]?.get(request.url) ?: return@launch
-                        val updated = current.copy(size = formatBytes(sizeBytes))
+                        val updated = current.copy(
+                            size = formatBytes(sizeBytes),
+                            sizeBytes = sizeBytes,
+                        )
                         if (updated != current) {
                             mergeDetectedItems(tabId, listOf(updated))
                         }
@@ -665,13 +755,21 @@ class DownloadInterceptor(
         val tabMap = detectedByTab.getOrPut(tabId) { ConcurrentHashMap() }
         var changed = false
         items.forEach { item ->
-            if (tabMap[item.url] != item) {
+            val existing = tabMap[item.url]
+            // Never let a later sniffed item downgrade richer yt-dlp metadata for the same URL
+            if (existing?.source == GrabberItemSource.YTDLP && item.source == GrabberItemSource.SNIFFED) {
+                return@forEach
+            }
+            if (existing != item) {
                 tabMap[item.url] = item
                 changed = true
             }
         }
         if (changed) {
-            onDetectedListUpdated(tabId, tabMap.values.toList())
+            onDetectedListUpdated(
+                tabId,
+                tabMap.values.toList().sortedWith(grabberItemComparator(GrabberSort.BEST_QUALITY)),
+            )
         }
     }
 
@@ -686,8 +784,12 @@ class DownloadInterceptor(
         return detectedRequestsByTab[tabId]?.get(url)
     }
 
-    private fun createCredentialsFor(webRequest: NDMWebRequest): IDownloadCredentials {
-        val effectiveHeaders = buildDownloadHeaders(webRequest)
+    private fun createCredentialsFor(
+        webRequest: NDMWebRequest,
+        detectedItem: GrabberDetectedItem? = null,
+    ): IDownloadCredentials {
+        val isYtDlp = detectedItem?.source == GrabberItemSource.YTDLP
+        val effectiveHeaders = buildDownloadHeaders(webRequest, isYtDlp = isYtDlp)
         return if (webRequest.url.lowercase(Locale.US).contains(".m3u8")) {
             HLSDownloadCredentials(
                 link = webRequest.url,
@@ -695,12 +797,26 @@ class DownloadInterceptor(
                 downloadPage = webRequest.page,
             )
         } else {
+            val includePairedAudio = detectedItem?.autoMergedWithAudio == true
             HttpDownloadCredentials(
                 link = webRequest.url,
                 headers = effectiveHeaders,
                 downloadPage = webRequest.page,
+                pairedAudioLink = if (includePairedAudio) detectedItem?.pairedAudioUrl else null,
+                pairedAudioHeaders = if (includePairedAudio) detectedItem?.pairedAudioHeaders else null,
+                pairedAudioExt = if (includePairedAudio) detectedItem?.pairedAudioExt else null,
+                ytDlpFormatId = if (isYtDlp) detectedItem?.ytDlpFormatId else null,
+                ytDlpAudioFormatId = if (isYtDlp && includePairedAudio) detectedItem?.ytDlpAudioFormatId else null,
+                ytDlpUsedCookies = if (isYtDlp) (detectedItem?.ytDlpUsedCookies == true) else false,
+                ytDlpInfoJsonPath = if (isYtDlp) detectedItem?.ytDlpInfoJsonPath else null,
             )
         }
+    }
+
+    private fun isSingleConnectionRecommended(url: String, detectedItem: GrabberDetectedItem?): Boolean {
+        if (detectedItem?.source == GrabberItemSource.YTDLP) return true
+        val host = runCatching { URL(url).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+        return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
     }
 
     private fun createAddDownloadProps(
@@ -708,16 +824,19 @@ class DownloadInterceptor(
         pageTitle: String?,
         detectedItem: GrabberDetectedItem? = null,
     ): AddDownloadCredentialsInUiProps {
+        val defaultConnections = if (isSingleConnectionRecommended(webRequest.url, detectedItem)) 1 else null
         return AddDownloadCredentialsInUiProps(
-            credentials = createCredentialsFor(webRequest),
+            credentials = createCredentialsFor(webRequest, detectedItem),
             extraConfig = AddDownloadCredentialsInUiProps.Configs(
                 suggestedName = buildSuggestedName(
                     url = webRequest.url,
                     pageTitle = pageTitle,
+                    detectedItem = detectedItem,
                 ),
                 prefetchedSizeLabel = detectedItem?.size,
                 prefetchedPartsCount = detectedItem?.partsCount,
                 prefetchedDurationSeconds = detectedItem?.durationSeconds,
+                preferredConnectionCount = defaultConnections,
             )
         )
     }
@@ -725,7 +844,11 @@ class DownloadInterceptor(
     private fun buildSuggestedName(
         url: String,
         pageTitle: String?,
+        detectedItem: GrabberDetectedItem? = null,
     ): String? {
+        if (detectedItem?.source == GrabberItemSource.YTDLP && detectedItem.name.isNotBlank()) {
+            return detectedItem.name
+        }
         val title = pageTitle?.trim().orEmpty().takeIf { it.isNotBlank() } ?: return null
         val quality = extractQuality(url).takeIf { it != "Unknown" }
         val base = if (quality != null && !title.contains(quality, ignoreCase = true)) {
@@ -757,16 +880,23 @@ class DownloadInterceptor(
         }
     }
 
-    private fun buildDownloadHeaders(request: NDMWebRequest): Map<String, String> {
+    private fun buildDownloadHeaders(
+        request: NDMWebRequest,
+        isYtDlp: Boolean = false,
+    ): Map<String, String> {
         val headers = request.headers.toMutableMap()
-        val referer = request.page ?: request.url
-        headers.putIfAbsent("Referer", referer)
-        val origin = runCatching {
-            val u = URL(referer)
-            "${u.protocol}://${u.host}" + if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
-        }.getOrNull()
-        if (origin != null) {
-            headers.putIfAbsent("Origin", origin)
+        if (!isYtDlp) {
+            val referer = request.page ?: request.url
+            if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                headers["Referer"] = referer
+            }
+            val origin = runCatching {
+                val u = URL(referer)
+                "${u.protocol}://${u.host}" + if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
+            }.getOrNull()
+            if (origin != null && headers.keys.none { it.equals("Origin", ignoreCase = true) }) {
+                headers["Origin"] = origin
+            }
         }
         return headers.toMap()
     }
@@ -790,6 +920,12 @@ class DownloadInterceptor(
             "jpg", "jpeg", "png", "gif", "webp", "svg", "ico",
             "css", "js", "map", "txt", "json", "xml",
             "html", "htm", "php", "asp", "aspx"
+        )
+        private val IGNORED_UI_AUDIO_FILES = setOf(
+            "failure.mp3",
+            "no_input.mp3",
+            "open.mp3",
+            "success.mp3",
         )
     }
 }

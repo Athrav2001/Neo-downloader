@@ -92,7 +92,20 @@ class HttpPartDownloader(
         //we copy part because maybe part::to property will change during part split,
         //so we make backup of current part to validate http response
         val partCopy = part.copy()
-        val conn = establishConnection(partCopy.current, partCopy.to)
+        val requestEnd = computeChunkedEnd(
+            url = credentials.link,
+            current = partCopy.current,
+            partTo = partCopy.to,
+        )
+        val conn = try {
+            establishConnection(partCopy.current, requestEnd)
+        } catch (e: com.neo.downloader.exception.UnSuccessfulResponseException) {
+            val mb = partCopy.current / (1024L * 1024L)
+            throw com.neo.downloader.exception.UnSuccessfulResponseException(
+                code = e.code,
+                msg = "${e.message ?: "HTTP ${e.code}"} (at ${mb} MiB)",
+            )
+        }
 //        thisLogger().info("connection established")
         if (stop || !currentCoroutineContext().isActive) {
             conn.close()
@@ -137,10 +150,28 @@ class HttpPartDownloader(
         return conn
     }
 
+    private fun computeChunkedEnd(url: String, current: Long, partTo: Long?): Long? {
+        if (partTo == null) return null
+        val host = runCatching {
+            java.net.URL(url).host.orEmpty().lowercase(java.util.Locale.US)
+        }.getOrDefault("")
+        if (host != "googlevideo.com" && !host.endsWith(".googlevideo.com")) {
+            return partTo
+        }
+        val maxEnd = current + GOOGLEVIDEO_CHUNK_SIZE_BYTES - 1L
+        return if (maxEnd < partTo) maxEnd else partTo
+    }
+
+    override fun shouldContinueAfterEof(totalReadCount: Long): Boolean {
+        return !part.isBlind && !part.isCompleted && totalReadCount > 0L
+    }
 
     //should be sync with part split lock
     fun splitPart(): RangedPart? {
         return partSplitSupport.splitPart()
     }
 
+    companion object {
+        private const val GOOGLEVIDEO_CHUNK_SIZE_BYTES = 10L * 1024L * 1024L
+    }
 }

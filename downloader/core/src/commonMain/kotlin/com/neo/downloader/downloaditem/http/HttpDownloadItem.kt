@@ -18,6 +18,14 @@ data class HttpDownloadItem(
     override var password: String? = null,
     override var downloadPage: String? = null,
     override var userAgent: String? = null,
+    override var pairedAudioLink: String? = null,
+    override var pairedAudioHeaders: Map<String, String>? = null,
+    override var pairedAudioExt: String? = null,
+    override var ytDlpFormatId: String? = null,
+    override var ytDlpAudioFormatId: String? = null,
+    override var ytDlpUsedCookies: Boolean = false,
+    override var ytDlpInfoJsonPath: String? = null,
+    var useYtDlpFallback: Boolean = false,
 
     var serverETag: String? = null,
 
@@ -131,6 +139,15 @@ data class HttpDownloadItem(
                 password = credentials.password,
                 downloadPage = credentials.downloadPage,
                 userAgent = credentials.userAgent,
+                pairedAudioLink = credentials.pairedAudioLink,
+                pairedAudioHeaders = credentials.pairedAudioHeaders,
+                pairedAudioExt = credentials.pairedAudioExt,
+                ytDlpFormatId = credentials.ytDlpFormatId,
+                ytDlpAudioFormatId = credentials.ytDlpAudioFormatId,
+                ytDlpUsedCookies = credentials.ytDlpUsedCookies,
+                ytDlpInfoJsonPath = credentials.ytDlpInfoJsonPath,
+                useYtDlpFallback = !credentials.ytDlpFormatId.isNullOrBlank() &&
+                    !credentials.downloadPage.isNullOrBlank(),
                 id = id,
                 folder = folder,
                 name = name,
@@ -156,6 +173,14 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
     password = other.password
     downloadPage = other.downloadPage
     userAgent = other.userAgent
+    pairedAudioLink = other.pairedAudioLink
+    pairedAudioHeaders = other.pairedAudioHeaders
+    pairedAudioExt = other.pairedAudioExt
+    ytDlpFormatId = other.ytDlpFormatId
+    ytDlpAudioFormatId = other.ytDlpAudioFormatId
+    ytDlpUsedCookies = other.ytDlpUsedCookies
+    ytDlpInfoJsonPath = other.ytDlpInfoJsonPath
+    useYtDlpFallback = other.useYtDlpFallback
 
     id = other.id
     folder = other.folder
@@ -181,5 +206,14 @@ fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) 
     password = credentials.password
     downloadPage = credentials.downloadPage
     userAgent = credentials.userAgent
+    pairedAudioLink = credentials.pairedAudioLink
+    pairedAudioHeaders = credentials.pairedAudioHeaders
+    pairedAudioExt = credentials.pairedAudioExt
+    ytDlpFormatId = credentials.ytDlpFormatId
+    ytDlpAudioFormatId = credentials.ytDlpAudioFormatId
+    ytDlpUsedCookies = credentials.ytDlpUsedCookies
+    ytDlpInfoJsonPath = credentials.ytDlpInfoJsonPath
+    useYtDlpFallback = !credentials.ytDlpFormatId.isNullOrBlank() &&
+        !credentials.downloadPage.isNullOrBlank()
 }
 

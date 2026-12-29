@@ -276,14 +276,11 @@ abstract class BaseSingleDownloadComponent<
 
     fun cancel() {
         applicationScope.launch {
-            val state = itemStateFlow.value as? ProcessingDownloadItemState
-            if (deletePartialFileOnDownloadCancellation.value) {
-                downloadSystem.reset(downloadId)
-            } else {
-                if (state?.canBePaused() ?: false) {
-                    downloadSystem.manualPause(downloadId)
-                }
-            }
+            downloadSystem.removeDownload(
+                id = downloadId,
+                alsoRemoveFile = true,
+                context = com.neo.downloader.downloaditem.EmptyContext,
+            )
         }
         scope.launch {
             onDismiss()

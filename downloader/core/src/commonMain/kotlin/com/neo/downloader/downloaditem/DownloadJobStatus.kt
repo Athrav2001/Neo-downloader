@@ -17,7 +17,10 @@ sealed class DownloadJobStatus(
     data object Resuming : DownloadJobStatus(0, DownloadStatus.Downloading),
         IsActive
 
-    data class PreparingFile(val percent: Int?) : DownloadJobStatus(1, DownloadStatus.Downloading),
+    data class PreparingFile(
+        val percent: Int?,
+        val label: String? = null,
+    ) : DownloadJobStatus(1, DownloadStatus.Downloading),
         IsActive
 
     data class Canceled(val e: Throwable) : DownloadJobStatus(

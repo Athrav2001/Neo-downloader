@@ -28,6 +28,7 @@ class AdBlocker {
         val requestHost = requestUrl.toHost() ?: return false
         val requestHostNoWww = requestHost.removePrefix("www.")
         val pageHostNoWww = pageUrl?.toHost()?.removePrefix("www.")
+        val normalizedUrl = requestUrl.lowercase(Locale.US)
 
         // Never block first-party resources; this prevents page/video/image load deadlocks.
         if (pageHostNoWww != null && pageHostNoWww == requestHostNoWww) {
@@ -56,7 +57,6 @@ class AdBlocker {
         }
 
         val isThirdParty = pageHostNoWww != null && pageHostNoWww != requestHostNoWww
-        val normalizedUrl = requestUrl.lowercase(Locale.US)
         return isThirdParty && adUrlMarkers.any { marker -> marker in normalizedUrl }
     }
 

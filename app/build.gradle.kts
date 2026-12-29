@@ -55,6 +55,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 kotlin.compilerOptions {
     jvmTarget = JvmTarget.JVM_21
@@ -66,6 +71,7 @@ dependencies {
     implementation(libs.androidx.swipeRefreshLayout)
     implementation(libs.decompose.jbCompose)
     implementation(libs.aboutLibraries.core)
+    implementation(libs.youtubedl.android.library)
     implementation(project(":shared:app"))
     ksp(libs.arrow.opticKsp)
 }

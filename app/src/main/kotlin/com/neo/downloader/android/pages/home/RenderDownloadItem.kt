@@ -269,17 +269,27 @@ private fun RenderAddedTime(itemState: IDownloadItemState, modifier: Modifier) {
 
 @Composable
 fun RenderRightSubText(itemState: IDownloadItemState, modifier: Modifier) {
-    if (itemState is ProcessingDownloadItemState && itemState.status is DownloadJobStatus.IsActive) {
-        RenderEta(itemState, modifier)
-    } else {
-        RenderAddedTime(itemState, modifier)
+    if (itemState is ProcessingDownloadItemState) {
+        when (val status = itemState.status) {
+            is DownloadJobStatus.PreparingFile -> {
+                val pct = status.percent?.let { "$it%" }.orEmpty()
+                Text(pct, modifier)
+                return
+            }
+            is DownloadJobStatus.IsActive -> {
+                RenderEta(itemState, modifier)
+                return
+            }
+            else -> {}
+        }
     }
+    RenderAddedTime(itemState, modifier)
 }
 
 @Composable
 fun RenderCenterSubText(itemState: IDownloadItemState, modifier: Modifier) {
     if (itemState is ProcessingDownloadItemState) {
-        if (itemState.status is DownloadJobStatus.IsActive) {
+        if (itemState.status is DownloadJobStatus.IsActive && itemState.status !is DownloadJobStatus.PreparingFile) {
             RenderSpeed(itemState.speed, modifier)
         } else {
             RenderTextStatus(itemState, modifier)

@@ -56,6 +56,10 @@ class SimpleDownloadDestination(
         }
     }
 
+    internal fun releaseFileHandle() {
+        removeFileHandle()
+    }
+
     override fun onAllFilePartsRemoved() {
         super.onAllFilePartsRemoved()
 //        println("release handle")

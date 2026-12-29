@@ -17,6 +17,8 @@ data class AddDownloadCredentialsInUiProps(
         val prefetchedSizeLabel: String? = null,
         val prefetchedPartsCount: Int? = null,
         val prefetchedDurationSeconds: Double? = null,
+        // optional default connection limit (e.g. 1 for yt-dlp / googlevideo to avoid HTTP 403)
+        val preferredConnectionCount: Int? = null,
     ) {
         fun getAndFixSuggestedName(): String? {
             return suggestedName?.let(FilenameFixer::fix)

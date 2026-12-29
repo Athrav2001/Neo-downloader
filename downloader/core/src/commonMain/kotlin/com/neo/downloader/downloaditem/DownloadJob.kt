@@ -105,6 +105,14 @@ abstract class DownloadJob(
                 pause(e)
                 return@launch
             }
+            try {
+                onDownloadFinishedBeforeComplete()
+            } catch (e: Exception) {
+                e.printStackTrace()
+                finishing.set(false)
+                pause(e)
+                return@launch
+            }
             downloadItem.status = DownloadStatus.Completed
             downloadItem.completeTime = System.currentTimeMillis()
             _status.value = DownloadJobStatus.Finished
@@ -115,6 +123,7 @@ abstract class DownloadJob(
         }
     }
 
+    protected open suspend fun onDownloadFinishedBeforeComplete() {}
     open fun onDownloadFinishedBeforeSave() {}
     abstract fun getDownloadedSize(): Long
 
@@ -122,11 +131,14 @@ abstract class DownloadJob(
         removeOutputFile: Boolean = true,
     ) {
         ensureBooted()
+        onDownloadRemovedCleanup()
         getDestination().cleanUpJunkFiles()
         if (removeOutputFile) {
             getDestination().deleteOutputFile()
         }
     }
+
+    protected open fun onDownloadRemovedCleanup() {}
 
     abstract fun reloadSettings()
 

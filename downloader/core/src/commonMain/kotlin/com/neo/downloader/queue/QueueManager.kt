@@ -153,12 +153,14 @@ class QueueManager(
         return queues.value
     }
 
+    fun findQueue(queue: Long): DownloadQueue? {
+        return queues.value.find {
+            it.id == queue
+        }
+    }
+
     fun getQueue(queue: Long): DownloadQueue {
-        return requireNotNull(
-            queues.value.find {
-                it.id == queue
-            }
-        )
+        return requireNotNull(findQueue(queue))
     }
 
     fun canDelete(queue: Long): Boolean {
@@ -187,15 +189,16 @@ class QueueManager(
         queueId: Long,
         downloadId: Long,
     ) {
+        val targetQueue = findQueue(queueId) ?: findQueue(DefaultQueueInfo.ID) ?: return
         val foundInQueue = findItemInQueue(downloadId = downloadId)
-        if (foundInQueue == queueId) {
+        if (foundInQueue == targetQueue.id) {
             //already in same queue
             return
         }
         if (foundInQueue != null) {
-            getQueue(foundInQueue).removeFromQueue(downloadId)
+            findQueue(foundInQueue)?.removeFromQueue(downloadId)
         }
-        getQueue(queueId).addToQueue(downloadId)
+        targetQueue.addToQueue(downloadId)
     }
 
     suspend fun addToQueue(queueId: Long, downloadIds: List<Long>) {
