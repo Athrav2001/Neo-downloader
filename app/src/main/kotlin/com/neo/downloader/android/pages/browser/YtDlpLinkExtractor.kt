@@ -201,7 +201,7 @@ class YtDlpLinkExtractor(
                     val publicElapsedMs = System.currentTimeMillis() - publicStartMs
                     android.util.Log.d(
                         "YtDlpExtractor",
-                        "phase=${if (usedCookiesForResult) "cookies-initial" else "public"} elapsed=${publicElapsedMs}ms exit=${response.exitCode} outBytes=${response.out.length} url=$pageUrl",
+                        "phase=${if (usedCookiesForResult) "cookies-initial" else "public"} elapsed=${publicElapsedMs}ms exit=${response.exitCode} outBytes=${response.out.length}",
                     )
                     if (timedOut.get()) {
                         throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
@@ -234,7 +234,7 @@ class YtDlpLinkExtractor(
                         cookieElapsedMs = System.currentTimeMillis() - cookieStartMs
                         android.util.Log.d(
                             "YtDlpExtractor",
-                            "phase=cookie-retry elapsed=${cookieElapsedMs}ms exit=${response.exitCode} outBytes=${response.out.length} url=$pageUrl",
+                            "phase=cookie-retry elapsed=${cookieElapsedMs}ms exit=${response.exitCode} outBytes=${response.out.length}",
                         )
                         if (timedOut.get()) {
                             throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")

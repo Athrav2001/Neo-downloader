@@ -335,70 +335,100 @@ class AndroidYtDlpFallbackHandler(
         try {
             var usedInfoJson = infoJsonFile != null
             var usedCookies = preferCookies && cookieFile != null
+            var retriedFresh = false
             val attemptStartMs = System.currentTimeMillis()
-            var response = try {
+            var response: com.yausername.youtubedl_android.YoutubeDLResponse? = try {
                 executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
             } catch (e: Exception) {
                 val msg = e.message.orEmpty()
-                if ("ZipImportError" in msg || "bad local file header" in msg) {
-                    YtDlpRuntime.repairCorruptedBinary(context)
-                    executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
-                } else {
-                    throw e
+                when {
+                    "ZipImportError" in msg || "bad local file header" in msg -> {
+                        YtDlpRuntime.repairCorruptedBinary(context)
+                        executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
+                    }
+                    isHttp403Failure(msg) && (usedInfoJson || (!usedCookies && cookieFile != null)) -> {
+                        retriedFresh = true
+                        val retryCookies = cookieFile != null
+                        val retryStartMs = System.currentTimeMillis()
+                        val retryPhase = if (usedInfoJson) "fresh-retry-403-thrown" else "cookie-retry-403-thrown"
+                        usedInfoJson = false
+                        usedCookies = retryCookies
+                        try {
+                            val retryRes = executeOnce(useCookies = retryCookies, useInfoJson = false)
+                            android.util.Log.d(
+                                "YtDlpDownload",
+                                "phase=$retryPhase elapsed=${System.currentTimeMillis() - retryStartMs}ms usedCookies=$retryCookies exit=${retryRes.exitCode} format=${formatId.orEmpty()}",
+                            )
+                            retryRes
+                        } catch (retryErr: Exception) {
+                            val retryMsg = retryErr.message.orEmpty()
+                            throw IllegalStateException(
+                                if (isHttp403Failure(retryMsg)) {
+                                    "HTTP 403 after retry: $retryMsg"
+                                } else {
+                                    retryMsg.ifBlank { "yt-dlp download failed after 403 retry" }
+                                },
+                                retryErr,
+                            )
+                        }
+                    }
+                    else -> throw e
                 }
             }
-            if (response.exitCode != 0 &&
-                ("ZipImportError" in response.err || "bad local file header" in response.err)
+            var finalResponse = checkNotNull(response)
+            if (finalResponse.exitCode != 0 &&
+                ("ZipImportError" in finalResponse.err || "bad local file header" in finalResponse.err)
             ) {
                 YtDlpRuntime.repairCorruptedBinary(context)
-                response = executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
+                finalResponse = executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
             }
             android.util.Log.d(
                 "YtDlpDownload",
-                "phase=primary elapsed=${System.currentTimeMillis() - attemptStartMs}ms usedInfoJson=$usedInfoJson usedCookies=$usedCookies exit=${response.exitCode} format=${formatId.orEmpty()}",
+                "phase=primary elapsed=${System.currentTimeMillis() - attemptStartMs}ms usedInfoJson=$usedInfoJson usedCookies=$usedCookies exit=${finalResponse.exitCode} format=${formatId.orEmpty()}",
             )
 
             // If cached info JSON expired or returned HTTP 403, do ONE fresh extraction retry with cookie context.
-            var retriedFresh = false
-            if (response.exitCode != 0 &&
+            if (!retriedFresh &&
+                finalResponse.exitCode != 0 &&
                 usedInfoJson &&
-                isHttp403Failure("${response.err}\n${response.out}")
+                isHttp403Failure("${finalResponse.err}\n${finalResponse.out}")
             ) {
                 retriedFresh = true
                 usedInfoJson = false
                 usedCookies = preferCookies && cookieFile != null || cookieFile != null
                 val retryStartMs = System.currentTimeMillis()
-                response = executeOnce(useCookies = usedCookies, useInfoJson = false)
+                finalResponse = executeOnce(useCookies = usedCookies, useInfoJson = false)
                 android.util.Log.d(
                     "YtDlpDownload",
-                    "phase=fresh-retry-403 elapsed=${System.currentTimeMillis() - retryStartMs}ms usedCookies=$usedCookies exit=${response.exitCode} format=${formatId.orEmpty()}",
+                    "phase=fresh-retry-403 elapsed=${System.currentTimeMillis() - retryStartMs}ms usedCookies=$usedCookies exit=${finalResponse.exitCode} format=${formatId.orEmpty()}",
                 )
-            } else if (response.exitCode != 0 &&
+            } else if (!retriedFresh &&
+                finalResponse.exitCode != 0 &&
                 !usedCookies &&
                 cookieFile != null &&
-                isHttp403Failure("${response.err}\n${response.out}")
+                isHttp403Failure("${finalResponse.err}\n${finalResponse.out}")
             ) {
                 // Exactly ONE controlled cookie-backed retry on HTTP 403 if the first attempt was cookie-less.
                 retriedFresh = true
                 usedCookies = true
                 val retryStartMs = System.currentTimeMillis()
-                response = executeOnce(useCookies = true, useInfoJson = false)
+                finalResponse = executeOnce(useCookies = true, useInfoJson = false)
                 android.util.Log.d(
                     "YtDlpDownload",
-                    "phase=cookie-retry-403 elapsed=${System.currentTimeMillis() - retryStartMs}ms exit=${response.exitCode} format=${formatId.orEmpty()}",
+                    "phase=cookie-retry-403 elapsed=${System.currentTimeMillis() - retryStartMs}ms exit=${finalResponse.exitCode} format=${formatId.orEmpty()}",
                 )
             }
 
-            if (response.exitCode != 0) {
-                val errLine = pickErrorLine(response)
-                val prefix = if (retriedFresh && isHttp403Failure("${response.err}\n${response.out}")) {
+            if (finalResponse.exitCode != 0) {
+                val errLine = pickErrorLine(finalResponse)
+                val prefix = if (retriedFresh && isHttp403Failure("${finalResponse.err}\n${finalResponse.out}")) {
                     "HTTP 403 after retry: "
                 } else {
                     ""
                 }
                 throw IllegalStateException(
                     (prefix + errLine).ifBlank {
-                        "yt-dlp download failed (exit code ${response.exitCode})"
+                        "yt-dlp download failed (exit code ${finalResponse.exitCode})"
                     }
                 )
             }
