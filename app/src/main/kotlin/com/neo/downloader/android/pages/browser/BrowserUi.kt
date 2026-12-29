@@ -1763,6 +1763,20 @@ private fun isHomeLikeUrl(url: String?): Boolean {
     return host == "google.com" || host == "www.google.com"
 }
 
+private fun isBrowserRootHomeUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return true
+    val normalized = url.trim()
+    if (normalized.startsWith("about:blank", ignoreCase = true)) return true
+    val parsed = runCatching { URI(normalized) }.getOrNull() ?: return false
+    val host = parsed.host?.lowercase(Locale.US).orEmpty()
+    if (host != "google.com" && host != "www.google.com") return false
+    val path = parsed.path.orEmpty()
+    val query = parsed.rawQuery.orEmpty()
+    // Keep Google search results navigable back to Browser Home.
+    if (path.startsWith("/search", ignoreCase = true) || query.contains("q=")) return false
+    return path.isEmpty() || path == "/"
+}
+
 @Composable
 private fun RowScope.BrowserBottomBarSlot(
     content: @Composable BoxScope.() -> Unit,
