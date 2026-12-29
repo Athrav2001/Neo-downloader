@@ -21,6 +21,7 @@ object YtDlpRuntime {
     private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     private val mutex = Mutex()
+    private val activeExecutions = java.util.concurrent.atomic.AtomicInteger(0)
 
     @Volatile
     private var initialized = false
@@ -37,6 +38,18 @@ object YtDlpRuntime {
         }
     }
 
+    suspend fun <T> withExecutionGuard(block: suspend () -> T): T {
+        // Wait only if init/update/repair currently holds the mutex, never block parallel execute() calls.
+        mutex.withLock {
+            activeExecutions.incrementAndGet()
+        }
+        return try {
+            block()
+        } finally {
+            activeExecutions.decrementAndGet()
+        }
+    }
+
     suspend fun ensureUpdatedIfDue(
         context: Context,
         force: Boolean = false,
@@ -44,6 +57,7 @@ object YtDlpRuntime {
         ensureInitialized(context)
         val appContext = context.applicationContext
         mutex.withLock {
+            if (activeExecutions.get() > 0) return@withLock false
             if (!force && updateCheckedThisSession) return@withLock false
             val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val now = System.currentTimeMillis()
@@ -128,9 +142,11 @@ class AndroidYtDlpFallbackHandler(
             addOption("-o", outputFile.absolutePath)
         }
 
-        val response = YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
-            if (progress >= 0f && progress <= 100f) {
-                onProgress(progress)
+        val response = YtDlpRuntime.withExecutionGuard {
+            YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
+                if (progress >= 0f && progress <= 100f) {
+                    onProgress(progress)
+                }
             }
         }
         if (response.exitCode != 0) {

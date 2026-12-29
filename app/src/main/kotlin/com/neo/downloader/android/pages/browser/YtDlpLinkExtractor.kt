@@ -80,7 +80,7 @@ class YtDlpLinkExtractor(
                     addOption("--no-write-comments")
                     addOption("--socket-timeout", "12")
                     if (isYt) {
-                        addOption("--extractor-args", "youtube:skip=translated_subs,dash,hls")
+                        addOption("--extractor-args", "youtube:skip=translated_subs")
                     } else {
                         userAgent?.takeIf { it.isNotBlank() }?.let {
                             addOption("--user-agent", it)
@@ -90,7 +90,9 @@ class YtDlpLinkExtractor(
                         addOption("--cookies", cookieFile.absolutePath)
                     }
                 }
-                return YoutubeDL.getInstance().execute(request, processId, null)
+                return YtDlpRuntime.withExecutionGuard {
+                    YoutubeDL.getInstance().execute(request, processId, null)
+                }
             }
 
             suspend fun runWithAutoRepair(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
@@ -208,8 +210,6 @@ class YtDlpLinkExtractor(
 
             val protocol = format.protocol?.lowercase(Locale.US).orEmpty()
             val isStream = "m3u8" in protocol || directUrl.lowercase(Locale.US).contains(".m3u8")
-            if (effectiveHasVideo && !isStream && ext != "mp4") return@forEach
-            if (!effectiveHasVideo && effectiveHasAudio && !isStream && ext != "m4a" && ext != "mp4") return@forEach
             val kind = classifyGrabberMediaKind(
                 url = directUrl,
                 ext = ext,
@@ -333,9 +333,25 @@ class YtDlpLinkExtractor(
             }
         }
 
+        val preferredCandidates = candidates.filter { candidate ->
+            val item = candidate.item
+            val fmt = item.formatLabel?.lowercase(Locale.US).orEmpty()
+            when {
+                item.isStream -> true
+                item.hasVideo -> fmt == "mp4"
+                item.hasAudio -> fmt == "m4a" || fmt == "mp4"
+                else -> false
+            }
+        }
+        val finalCandidates = if (preferredCandidates.any { it.item.hasVideo }) {
+            preferredCandidates
+        } else {
+            candidates
+        }
+
         return YtDlpExtractionResult(
             title = title.takeIf { it != "video" || rawTitle.isNotBlank() },
-            candidates = candidates,
+            candidates = finalCandidates,
         )
     }
 
