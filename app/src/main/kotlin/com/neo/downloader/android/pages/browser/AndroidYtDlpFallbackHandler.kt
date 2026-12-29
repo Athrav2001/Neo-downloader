@@ -111,6 +111,62 @@ object YtDlpRuntime {
 }
 
 /**
+ * Shared owner-only Netscape cookie file writer for both yt-dlp extraction and downloads.
+ * Normalizes YouTube hosts to `.youtube.com` / `TRUE` so cookies work across subdomains.
+ */
+object YtDlpCookieHelper {
+    fun writeTempCookieFile(
+        context: Context,
+        pageUrl: String,
+        cookieHeader: String?,
+    ): File? {
+        if (cookieHeader.isNullOrBlank()) return null
+        return runCatching {
+            val parsed = java.net.URL(pageUrl)
+            val rawHost = parsed.host?.takeIf { it.isNotBlank() }?.lowercase(Locale.US) ?: return@runCatching null
+            val secure = parsed.protocol.equals("https", ignoreCase = true)
+            val isYouTube = rawHost == "youtube.com" ||
+                rawHost.endsWith(".youtube.com") ||
+                rawHost == "youtu.be" ||
+                rawHost.endsWith(".youtu.be")
+            val domain = when {
+                isYouTube -> ".youtube.com"
+                else -> rawHost
+            }
+            val includeSubdomains = if (domain.startsWith(".")) "TRUE" else "FALSE"
+
+            val file = File.createTempFile("ytdlp_cookies_", ".txt", context.cacheDir)
+            file.setReadable(false, false)
+            file.setWritable(false, false)
+            file.setReadable(true, true)
+            file.setWritable(true, true)
+
+            val lines = buildList {
+                add("# Netscape HTTP Cookie File")
+                cookieHeader.split(';').forEach { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx <= 0) return@forEach
+                    val name = pair.substring(0, idx).trim()
+                    val value = pair.substring(idx + 1).trim()
+                    if (name.isNotEmpty() &&
+                        name.none { it == '\r' || it == '\n' || it == '\t' || it == ' ' } &&
+                        value.none { it == '\r' || it == '\n' || it == '\t' }
+                    ) {
+                        add("$domain\t$includeSubdomains\t/\t${if (secure) "TRUE" else "FALSE"}\t0\t$name\t$value")
+                    }
+                }
+            }
+            if (lines.size <= 1) {
+                file.delete()
+                return@runCatching null
+            }
+            file.writeText(lines.joinToString("\n", postfix = "\n"))
+            file
+        }.getOrNull()
+    }
+}
+
+/**
  * Android fallback download handler used by HttpDownloadJob when Neo's direct HTTP engine
  * hits YouTube/CDN 403 cutoffs or persistent stalls. Never bundles :ffmpeg — Neo merges
  * video and audio locally via the already-bundled FFmpegKit.
@@ -125,31 +181,71 @@ class AndroidYtDlpFallbackHandler(
         outputFile: File,
         userAgent: String?,
         processId: String,
+        headers: Map<String, String>?,
+        preferCookies: Boolean,
         onProgress: (percent: Float) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         YtDlpRuntime.ensureInitialized(context)
-
         outputFile.parentFile?.mkdirs()
-        val request = YoutubeDLRequest(pageUrl).apply {
-            addOption("--no-playlist")
-            addOption("--no-warnings")
-            addOption("--newline")
-            addOption("--continue")
-            addOption("--no-mtime")
-            addOption("--retries", "3")
-            addOption("--fragment-retries", "3")
-            addOption("--socket-timeout", "15")
-            addOption("--http-chunk-size", "10M")
-            if (!formatId.isNullOrBlank()) {
-                addOption("-f", formatId)
+
+        val isYt = isYouTubeUrl(pageUrl)
+        val cookieHeaderFromMap = headers
+            ?.entries
+            ?.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
+            ?.value
+        val webViewCookies = runCatching {
+            android.webkit.CookieManager.getInstance().getCookie(pageUrl)
+        }.getOrNull()
+        val effectiveCookieHeader = webViewCookies?.takeIf { it.isNotBlank() }
+            ?: cookieHeaderFromMap?.takeIf { it.isNotBlank() }
+        val cookieFile = YtDlpCookieHelper.writeTempCookieFile(
+            context = context,
+            pageUrl = pageUrl,
+            cookieHeader = effectiveCookieHeader,
+        )
+
+        fun buildRequest(useCookies: Boolean): YoutubeDLRequest {
+            return YoutubeDLRequest(pageUrl).apply {
+                addOption("--no-playlist")
+                addOption("--no-warnings")
+                addOption("--newline")
+                addOption("--continue")
+                addOption("--no-mtime")
+                addOption("--retries", "3")
+                addOption("--fragment-retries", "3")
+                addOption("--socket-timeout", "15")
+                addOption("--http-chunk-size", "10M")
+                if (!formatId.isNullOrBlank()) {
+                    addOption("-f", formatId)
+                }
+                if (isYt) {
+                    addOption("--extractor-args", "youtube:skip=translated_subs")
+                } else {
+                    if (!userAgent.isNullOrBlank()) {
+                        addOption("--user-agent", userAgent)
+                    }
+                    headers?.forEach { (key, value) ->
+                        val lower = key.lowercase(Locale.US)
+                        if (lower != "host" &&
+                            lower != "range" &&
+                            lower != "cookie" &&
+                            lower != "content-length" &&
+                            key.none { it == '\r' || it == '\n' } &&
+                            value.none { it == '\r' || it == '\n' }
+                        ) {
+                            addOption("--add-header", "$key:$value")
+                        }
+                    }
+                }
+                if (useCookies && cookieFile != null) {
+                    addOption("--cookies", cookieFile.absolutePath)
+                }
+                addOption("-o", outputFile.absolutePath)
             }
-            if (!isYouTubeUrl(pageUrl) && !userAgent.isNullOrBlank()) {
-                addOption("--user-agent", userAgent)
-            }
-            addOption("-o", outputFile.absolutePath)
         }
 
-        suspend fun executeOnce(): com.yausername.youtubedl_android.YoutubeDLResponse {
+        suspend fun executeOnce(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
+            val request = buildRequest(useCookies)
             val startedAt = System.currentTimeMillis()
             val lastActivityMs = java.util.concurrent.atomic.AtomicLong(startedAt)
             val timedOutReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -195,28 +291,12 @@ class AndroidYtDlpFallbackHandler(
             }
         }
 
-        var response = try {
-            executeOnce()
-        } catch (e: Exception) {
-            val msg = e.message.orEmpty()
-            if ("ZipImportError" in msg || "bad local file header" in msg) {
-                YtDlpRuntime.repairCorruptedBinary(context)
-                executeOnce()
-            } else {
-                throw e
-            }
-        }
-        if (response.exitCode != 0 &&
-            ("ZipImportError" in response.err || "bad local file header" in response.err)
-        ) {
-            YtDlpRuntime.repairCorruptedBinary(context)
-            response = executeOnce()
-        }
-        if (response.exitCode != 0) {
-            val errLine = response.err
+        fun pickErrorLine(response: com.yausername.youtubedl_android.YoutubeDLResponse): String {
+            return response.err
                 .lineSequence()
                 .map { it.trim() }
-                .lastOrNull { it.isNotEmpty() }
+                .filter { it.isNotEmpty() && "ffmpeg-location" !in it }
+                .lastOrNull()
                 .orEmpty()
                 .ifBlank {
                     response.out
@@ -225,12 +305,64 @@ class AndroidYtDlpFallbackHandler(
                         .lastOrNull { it.isNotEmpty() }
                         .orEmpty()
                 }
-            throw IllegalStateException(
-                errLine.ifBlank { "yt-dlp download failed (exit code ${response.exitCode})" }
-            )
         }
-        if (!outputFile.exists() || outputFile.length() <= 0L) {
-            throw IllegalStateException("yt-dlp finished but output file is missing or empty")
+
+        fun isHttp403Failure(text: String): Boolean {
+            return "HTTP Error 403" in text ||
+                "403: Forbidden" in text ||
+                "403 Forbidden" in text
+        }
+
+        try {
+            var usedCookies = preferCookies && cookieFile != null
+            var response = try {
+                executeOnce(usedCookies)
+            } catch (e: Exception) {
+                val msg = e.message.orEmpty()
+                if ("ZipImportError" in msg || "bad local file header" in msg) {
+                    YtDlpRuntime.repairCorruptedBinary(context)
+                    executeOnce(usedCookies)
+                } else {
+                    throw e
+                }
+            }
+            if (response.exitCode != 0 &&
+                ("ZipImportError" in response.err || "bad local file header" in response.err)
+            ) {
+                YtDlpRuntime.repairCorruptedBinary(context)
+                response = executeOnce(usedCookies)
+            }
+
+            // Exactly ONE controlled cookie-backed retry on HTTP 403 if the first attempt was cookie-less.
+            var retriedWithCookies = false
+            if (response.exitCode != 0 &&
+                !usedCookies &&
+                cookieFile != null &&
+                isHttp403Failure("${response.err}\n${response.out}")
+            ) {
+                retriedWithCookies = true
+                usedCookies = true
+                response = executeOnce(useCookies = true)
+            }
+
+            if (response.exitCode != 0) {
+                val errLine = pickErrorLine(response)
+                val prefix = if (retriedWithCookies && isHttp403Failure("${response.err}\n${response.out}")) {
+                    "HTTP 403 after cookie retry: "
+                } else {
+                    ""
+                }
+                throw IllegalStateException(
+                    (prefix + errLine).ifBlank {
+                        "yt-dlp download failed (exit code ${response.exitCode})"
+                    }
+                )
+            }
+            if (!outputFile.exists() || outputFile.length() <= 0L) {
+                throw IllegalStateException("yt-dlp finished but output file is missing or empty")
+            }
+        } finally {
+            runCatching { cookieFile?.delete() }
         }
     }
 

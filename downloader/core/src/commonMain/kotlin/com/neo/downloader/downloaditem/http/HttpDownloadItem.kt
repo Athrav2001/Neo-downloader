@@ -23,6 +23,7 @@ data class HttpDownloadItem(
     override var pairedAudioExt: String? = null,
     override var ytDlpFormatId: String? = null,
     override var ytDlpAudioFormatId: String? = null,
+    override var ytDlpUsedCookies: Boolean = false,
     var useYtDlpFallback: Boolean = false,
 
     var serverETag: String? = null,
@@ -142,6 +143,7 @@ data class HttpDownloadItem(
                 pairedAudioExt = credentials.pairedAudioExt,
                 ytDlpFormatId = credentials.ytDlpFormatId,
                 ytDlpAudioFormatId = credentials.ytDlpAudioFormatId,
+                ytDlpUsedCookies = credentials.ytDlpUsedCookies,
                 useYtDlpFallback = !credentials.ytDlpFormatId.isNullOrBlank() &&
                     !credentials.downloadPage.isNullOrBlank(),
                 id = id,
@@ -174,6 +176,7 @@ fun HttpDownloadItem.applyFrom(other: HttpDownloadItem) {
     pairedAudioExt = other.pairedAudioExt
     ytDlpFormatId = other.ytDlpFormatId
     ytDlpAudioFormatId = other.ytDlpAudioFormatId
+    ytDlpUsedCookies = other.ytDlpUsedCookies
     useYtDlpFallback = other.useYtDlpFallback
 
     id = other.id
@@ -205,6 +208,7 @@ fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) 
     pairedAudioExt = credentials.pairedAudioExt
     ytDlpFormatId = credentials.ytDlpFormatId
     ytDlpAudioFormatId = credentials.ytDlpAudioFormatId
+    ytDlpUsedCookies = credentials.ytDlpUsedCookies
     useYtDlpFallback = !credentials.ytDlpFormatId.isNullOrBlank() &&
         !credentials.downloadPage.isNullOrBlank()
 }

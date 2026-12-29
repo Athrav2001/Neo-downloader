@@ -872,6 +872,8 @@ class HttpDownloadJob(
                             outputFile = targetFile,
                             userAgent = downloadItem.userAgent,
                             processId = ytDlpAudioProcessId,
+                            headers = downloadItem.pairedAudioHeaders ?: downloadItem.headers,
+                            preferCookies = downloadItem.ytDlpUsedCookies,
                         ) { _ -> }
                         targetFile.exists() && targetFile.length() > 0L
                     }.getOrElse { err ->
@@ -1061,6 +1063,8 @@ class HttpDownloadJob(
                                 outputFile = tempAudioFile,
                                 userAgent = downloadItem.userAgent,
                                 processId = ytDlpAudioProcessId,
+                                headers = downloadItem.pairedAudioHeaders ?: downloadItem.headers,
+                                preferCookies = downloadItem.ytDlpUsedCookies,
                             ) { percent ->
                                 val liveBytes = tempFilePlusPartLength(tempAudioFile)
                                 if (liveBytes > ytDlpAudioBytes) {
@@ -1106,6 +1110,8 @@ class HttpDownloadJob(
                         outputFile = tempFile,
                         userAgent = downloadItem.userAgent,
                         processId = ytDlpProcessId,
+                        headers = downloadItem.headers,
+                        preferCookies = downloadItem.ytDlpUsedCookies,
                     ) { percent ->
                         val liveVideoBytes = tempFilePlusPartLength(tempFile)
                         val total = downloadItem.contentLength.takeIf { it > 0L } ?: knownTotal
@@ -1236,6 +1242,8 @@ class HttpDownloadJob(
                                 outputFile = tempAudioFile,
                                 userAgent = downloadItem.userAgent,
                                 processId = ytDlpAudioProcessId,
+                                headers = downloadItem.pairedAudioHeaders ?: downloadItem.headers,
+                                preferCookies = downloadItem.ytDlpUsedCookies,
                             ) { percent ->
                                 val liveBytes = tempFilePlusPartLength(tempAudioFile)
                                 if (liveBytes > ytDlpAudioBytes) {

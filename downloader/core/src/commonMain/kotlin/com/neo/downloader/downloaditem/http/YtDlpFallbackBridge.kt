@@ -9,6 +9,8 @@ interface YtDlpFallbackHandler {
         outputFile: File,
         userAgent: String?,
         processId: String,
+        headers: Map<String, String>? = null,
+        preferCookies: Boolean = false,
         onProgress: (percent: Float) -> Unit,
     )
 

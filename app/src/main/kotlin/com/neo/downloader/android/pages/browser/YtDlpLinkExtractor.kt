@@ -64,7 +64,7 @@ class YtDlpLinkExtractor(
         }
 
         val isYt = isYouTubeUrl(pageUrl)
-        val cookieFile = writeTempCookieFile(pageUrl, cookieHeader)
+        val cookieFile = YtDlpCookieHelper.writeTempCookieFile(context, pageUrl, cookieHeader)
         val startedAtMs = System.currentTimeMillis()
         val deadlineMs = startedAtMs + TOTAL_EXTRACT_DEADLINE_MS
         val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -144,7 +144,7 @@ class YtDlpLinkExtractor(
                         }
                     }
 
-                    fun parseResult(rawJson: String): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
+                    fun parseResult(rawJson: String, usedCookies: Boolean): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
                         val rawInfo = json.decodeFromString<YtDlpVideoInfo>(rawJson)
                         val info = if (!rawInfo.formats.isNullOrEmpty() || !rawInfo.url.isNullOrBlank()) {
                             rawInfo
@@ -157,6 +157,7 @@ class YtDlpLinkExtractor(
                             pageUrl = pageUrl,
                             fallbackUserAgent = userAgent,
                             fallbackCookie = cookieHeader,
+                            usedCookies = usedCookies,
                         )
                         return info to mapped
                     }
@@ -174,9 +175,10 @@ class YtDlpLinkExtractor(
 
                     // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
                     val publicStartMs = System.currentTimeMillis()
+                    var usedCookiesForResult = !isYt && cookieFile != null
                     phaseLabel.set(if (isYt) "Extracting (public)" else "Extracting (with cookies)")
                     onStatus("${phaseLabel.get()}...")
-                    var response = runWithAutoRepair(useCookies = !isYt)
+                    var response = runWithAutoRepair(useCookies = usedCookiesForResult)
                     if (timedOut.get()) {
                         throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
                     }
@@ -185,11 +187,13 @@ class YtDlpLinkExtractor(
                         onStatus("Repairing yt-dlp engine...")
                         YtDlpRuntime.repairCorruptedBinary(context)
                         initialized = true
-                        response = executeExtract(useCookies = !isYt)
+                        response = executeExtract(useCookies = usedCookiesForResult)
                         rawJson = response.out.trim()
                     }
 
-                    var parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
+                    var parsed = rawJson.takeIf { it.isNotEmpty() }?.let {
+                        runCatching { parseResult(it, usedCookiesForResult) }.getOrNull()
+                    }
                     val publicElapsedSec = ((System.currentTimeMillis() - publicStartMs) / 1000L).coerceAtLeast(1L)
                     if ((rawJson.isEmpty() || parsed == null || parsed.second.candidates.isEmpty()) &&
                         isYt &&
@@ -197,6 +201,7 @@ class YtDlpLinkExtractor(
                         !timedOut.get() &&
                         System.currentTimeMillis() < deadlineMs
                     ) {
+                        usedCookiesForResult = true
                         phaseLabel.set("Public failed (${publicElapsedSec}s) — retrying with cookies")
                         onStatus("${phaseLabel.get()}...")
                         response = runWithAutoRepair(useCookies = true)
@@ -204,7 +209,9 @@ class YtDlpLinkExtractor(
                             throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
                         }
                         rawJson = response.out.trim()
-                        parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
+                        parsed = rawJson.takeIf { it.isNotEmpty() }?.let {
+                            runCatching { parseResult(it, usedCookiesForResult) }.getOrNull()
+                        }
                     }
 
                     if (rawJson.isEmpty()) {
@@ -213,7 +220,7 @@ class YtDlpLinkExtractor(
                             err.ifBlank { "No downloadable links found by yt-dlp." }
                         )
                     }
-                    val (info, mapped) = parsed ?: parseResult(rawJson)
+                    val (info, mapped) = parsed ?: parseResult(rawJson, usedCookiesForResult)
                     if (mapped.candidates.isEmpty()) {
                         val formatsCount = info.formats?.size ?: 0
                         val stderrHint = pickUsefulStderr(response.err)
@@ -238,6 +245,7 @@ class YtDlpLinkExtractor(
         pageUrl: String,
         fallbackUserAgent: String?,
         fallbackCookie: String?,
+        usedCookies: Boolean = false,
     ): YtDlpExtractionResult {
         val rawTitle = (info.title ?: info.fullTitle)?.trim().orEmpty()
         val title = sanitizeDisplayTitle(rawTitle).ifBlank { "video" }
@@ -377,6 +385,7 @@ class YtDlpLinkExtractor(
                     pairedAudioExt = pairedAudio?.ext,
                     ytDlpFormatId = format.formatId?.takeIf { it.isNotBlank() },
                     ytDlpAudioFormatId = pairedAudio?.formatId,
+                    ytDlpUsedCookies = usedCookies,
                     vcodec = format.vcodec?.takeIf { !it.equals("none", ignoreCase = true) },
                     acodec = (if (effectiveHasAudio) format.acodec else pairedAudio?.acodec)
                         ?.takeIf { !it.equals("none", ignoreCase = true) },
@@ -412,6 +421,7 @@ class YtDlpLinkExtractor(
                         hasVideo = true,
                         hasAudio = true,
                         groupTitle = title,
+                        ytDlpUsedCookies = usedCookies,
                         vcodec = info.vcodec?.takeIf { !it.equals("none", ignoreCase = true) },
                         acodec = info.acodec?.takeIf { !it.equals("none", ignoreCase = true) },
                     ),
@@ -604,43 +614,6 @@ class YtDlpLinkExtractor(
             .replace(Regex("""\s+"""), " ")
             .trim()
             .take(80)
-    }
-
-    private fun writeTempCookieFile(pageUrl: String, cookieHeader: String?): File? {
-        if (cookieHeader.isNullOrBlank()) return null
-        return runCatching {
-            val parsed = URL(pageUrl)
-            val host = parsed.host?.takeIf { it.isNotBlank() } ?: return@runCatching null
-            val secure = parsed.protocol.equals("https", ignoreCase = true)
-            val file = File.createTempFile("ytdlp_cookies_", ".txt", context.cacheDir)
-            file.setReadable(false, false)
-            file.setWritable(false, false)
-            file.setReadable(true, true)
-            file.setWritable(true, true)
-            val domain = host.lowercase(Locale.US)
-            val includeSubdomains = if (domain.startsWith(".")) "TRUE" else "FALSE"
-            val lines = buildList {
-                add("# Netscape HTTP Cookie File")
-                cookieHeader.split(';').forEach { pair ->
-                    val idx = pair.indexOf('=')
-                    if (idx <= 0) return@forEach
-                    val name = pair.substring(0, idx).trim()
-                    val value = pair.substring(idx + 1).trim()
-                    if (name.isNotEmpty() &&
-                        name.none { it == '\r' || it == '\n' || it == '\t' || it == ' ' } &&
-                        value.none { it == '\r' || it == '\n' || it == '\t' }
-                    ) {
-                        add("$domain\t$includeSubdomains\t/\t${if (secure) "TRUE" else "FALSE"}\t0\t$name\t$value")
-                    }
-                }
-            }
-            if (lines.size <= 1) {
-                file.delete()
-                return@runCatching null
-            }
-            file.writeText(lines.joinToString("\n", postfix = "\n"))
-            file
-        }.getOrNull()
     }
 
     companion object {
