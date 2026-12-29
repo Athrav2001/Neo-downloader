@@ -24,6 +24,11 @@ class TransactionalFileSaver(
 
     fun writeText(file: File, text: String) {
         val bakFile = getBakFile(file)
+        bakFile.parentFile?.let { parent ->
+            if (!parent.exists()) {
+                parent.mkdirs()
+            }
+        }
         kotlin.runCatching {
             FileSystem.SYSTEM.write(
                 file = bakFile.toOkioPath()

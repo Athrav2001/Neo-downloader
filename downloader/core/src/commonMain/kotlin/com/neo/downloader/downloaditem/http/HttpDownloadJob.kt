@@ -806,18 +806,47 @@ class HttpDownloadJob(
         return parent.resolve(".ndm_paired_audio_${id}.$audioExt")
     }
 
-    private fun startPairedAudioPrefetchIfNeeded(targetScope: CoroutineScope) {
+    private fun startPairedAudioPrefetchIfNeeded(
+        targetScope: CoroutineScope,
+        preferYtDlp: Boolean = false,
+    ) {
         val audioUrl = downloadItem.pairedAudioLink?.takeIf { it.isNotBlank() } ?: return
         if (pairedAudioPrefetchJob?.isActive == true || pairedAudioPrefetchFailed) return
         val existing = prefetchedAudioFile
         if (existing != null && existing.exists() && existing.length() > 0L) return
         val targetFile = getPairedAudioTempFile()
         pairedAudioPrefetchJob = targetScope.launch(Dispatchers.IO) {
-            val ok = downloadAudioDirectHttp(
-                audioUrl = audioUrl,
-                tempAudioFile = targetFile,
-                onPercent = null,
-            )
+            val ok = if (preferYtDlp && canUseYtDlpAudioFallback()) {
+                val handler = YtDlpFallbackBridge.handler
+                val pageUrl = downloadItem.downloadPage
+                val audioFormatId = downloadItem.ytDlpAudioFormatId
+                if (handler != null && !pageUrl.isNullOrBlank() && !audioFormatId.isNullOrBlank()) {
+                    runCatching {
+                        targetFile.parentFile?.mkdirs()
+                        targetFile.delete()
+                        handler.downloadToFile(
+                            pageUrl = pageUrl,
+                            formatId = audioFormatId,
+                            outputFile = targetFile,
+                            userAgent = downloadItem.userAgent,
+                            processId = ytDlpAudioProcessId,
+                        ) { _ -> }
+                        targetFile.exists() && targetFile.length() > 0L
+                    }.getOrElse { err ->
+                        if (ExceptionUtils.isNormalCancellation(err)) throw err
+                        runCatching { targetFile.delete() }
+                        false
+                    }
+                } else {
+                    false
+                }
+            } else {
+                downloadAudioDirectHttp(
+                    audioUrl = audioUrl,
+                    tempAudioFile = targetFile,
+                    onPercent = null,
+                )
+            }
             if (ok) {
                 prefetchedAudioFile = targetFile
             } else {
@@ -928,7 +957,7 @@ class HttpDownloadJob(
             saveState()
             onDownloadResumed()
             startAutoSaver()
-            activeDownloadScope?.let(::startPairedAudioPrefetchIfNeeded)
+            activeDownloadScope?.let { startPairedAudioPrefetchIfNeeded(it, preferYtDlp = true) }
 
             handler.downloadToFile(
                 pageUrl = pageUrl,
