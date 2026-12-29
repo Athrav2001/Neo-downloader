@@ -4,7 +4,11 @@ import android.content.Context
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import ir.neo.util.HttpUrlUtils
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -55,123 +59,175 @@ class YtDlpLinkExtractor(
             "Open a valid http/https page first."
         }
         if (!initialized) {
-            onStatus("Preparing yt-dlp engine (first run)...")
+            onStatus("Preparing yt-dlp engine...")
             ensureInitialized()
-            onStatus("Checking yt-dlp updates...")
-            runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
         }
-        onStatus("Extracting direct links with yt-dlp...")
 
         val isYt = isYouTubeUrl(pageUrl)
         val cookieFile = writeTempCookieFile(pageUrl, cookieHeader)
+        val startedAtMs = System.currentTimeMillis()
+        val deadlineMs = startedAtMs + TOTAL_EXTRACT_DEADLINE_MS
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        val phaseLabel = java.util.concurrent.atomic.AtomicReference(
+            if (isYt) "Extracting (public)" else "Extracting (with cookies)"
+        )
+
         try {
-            suspend fun executeExtract(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
-                val request = YoutubeDLRequest(pageUrl).apply {
-                    addOption("--no-playlist")
-                    addOption("--no-download")
-                    addOption("--dump-single-json")
-                    addOption("--no-check-formats")
-                    addOption("--no-write-subs")
-                    addOption("--no-write-auto-subs")
-                    addOption("--no-write-thumbnail")
-                    addOption("--no-write-comments")
-                    addOption("--socket-timeout", "12")
-                    if (isYt) {
-                        addOption("--extractor-args", "youtube:skip=translated_subs")
-                    } else {
-                        userAgent?.takeIf { it.isNotBlank() }?.let {
-                            addOption("--user-agent", it)
+            coroutineScope {
+                val watchdog = launch(Dispatchers.IO) {
+                    while (true) {
+                        delay(1_000L)
+                        val now = System.currentTimeMillis()
+                        if (now >= deadlineMs) {
+                            timedOut.set(true)
+                            cancel(processId)
+                            break
+                        }
+                        val elapsedSec = ((now - startedAtMs) / 1000L).coerceAtLeast(1L)
+                        onStatus("${phaseLabel.get()}... ${elapsedSec}s")
+                    }
+                }
+                try {
+                    suspend fun executeExtract(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
+                        if (timedOut.get() || System.currentTimeMillis() >= deadlineMs) {
+                            timedOut.set(true)
+                            cancel(processId)
+                            throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
+                        }
+                        val request = YoutubeDLRequest(pageUrl).apply {
+                            addOption("--no-playlist")
+                            addOption("--no-download")
+                            addOption("--dump-single-json")
+                            addOption("--no-check-formats")
+                            addOption("--no-write-subs")
+                            addOption("--no-write-auto-subs")
+                            addOption("--no-write-thumbnail")
+                            addOption("--no-write-comments")
+                            addOption("--socket-timeout", "12")
+                            if (isYt) {
+                                addOption("--extractor-args", "youtube:skip=translated_subs")
+                            } else {
+                                userAgent?.takeIf { it.isNotBlank() }?.let {
+                                    addOption("--user-agent", it)
+                                }
+                            }
+                            if (useCookies && cookieFile != null) {
+                                addOption("--cookies", cookieFile.absolutePath)
+                            }
+                        }
+                        return try {
+                            YtDlpRuntime.withExecutionGuard {
+                                YoutubeDL.getInstance().execute(request, processId, null)
+                            }
+                        } catch (ce: CancellationException) {
+                            cancel(processId)
+                            throw ce
                         }
                     }
-                    if (useCookies && cookieFile != null) {
-                        addOption("--cookies", cookieFile.absolutePath)
-                    }
-                }
-                return YtDlpRuntime.withExecutionGuard {
-                    YoutubeDL.getInstance().execute(request, processId, null)
-                }
-            }
 
-            suspend fun runWithAutoRepair(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
-                return try {
-                    executeExtract(useCookies)
-                } catch (e: Exception) {
-                    val msg = e.message.orEmpty()
-                    if ("ZipImportError" in msg || "bad local file header" in msg) {
+                    suspend fun runWithAutoRepair(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
+                        return try {
+                            executeExtract(useCookies)
+                        } catch (e: Exception) {
+                            if (timedOut.get()) {
+                                throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s", e)
+                            }
+                            val msg = e.message.orEmpty()
+                            if ("ZipImportError" in msg || "bad local file header" in msg) {
+                                onStatus("Repairing yt-dlp engine...")
+                                YtDlpRuntime.repairCorruptedBinary(context)
+                                initialized = true
+                                executeExtract(useCookies)
+                            } else {
+                                throw e
+                            }
+                        }
+                    }
+
+                    fun parseResult(rawJson: String): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
+                        val rawInfo = json.decodeFromString<YtDlpVideoInfo>(rawJson)
+                        val info = if (!rawInfo.formats.isNullOrEmpty() || !rawInfo.url.isNullOrBlank()) {
+                            rawInfo
+                        } else {
+                            rawInfo.entries?.firstOrNull { !it.formats.isNullOrEmpty() || !it.url.isNullOrBlank() }
+                                ?: rawInfo
+                        }
+                        val mapped = mapInfoToCandidates(
+                            info = info,
+                            pageUrl = pageUrl,
+                            fallbackUserAgent = userAgent,
+                            fallbackCookie = cookieHeader,
+                        )
+                        return info to mapped
+                    }
+
+                    fun pickUsefulStderr(stderr: String): String {
+                        val lines = stderr.lineSequence()
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() && "ffmpeg-location" !in it }
+                            .toList()
+                        return (lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) }
+                            ?: lines.lastOrNull())
+                            ?.take(160)
+                            .orEmpty()
+                    }
+
+                    // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
+                    val publicStartMs = System.currentTimeMillis()
+                    phaseLabel.set(if (isYt) "Extracting (public)" else "Extracting (with cookies)")
+                    onStatus("${phaseLabel.get()}...")
+                    var response = runWithAutoRepair(useCookies = !isYt)
+                    if (timedOut.get()) {
+                        throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
+                    }
+                    var rawJson = response.out.trim()
+                    if (rawJson.isEmpty() && ("ZipImportError" in response.err || "bad local file header" in response.err)) {
                         onStatus("Repairing yt-dlp engine...")
                         YtDlpRuntime.repairCorruptedBinary(context)
                         initialized = true
-                        executeExtract(useCookies)
-                    } else {
-                        throw e
+                        response = executeExtract(useCookies = !isYt)
+                        rawJson = response.out.trim()
                     }
+
+                    var parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
+                    val publicElapsedSec = ((System.currentTimeMillis() - publicStartMs) / 1000L).coerceAtLeast(1L)
+                    if ((rawJson.isEmpty() || parsed == null || parsed.second.candidates.isEmpty()) &&
+                        isYt &&
+                        cookieFile != null &&
+                        !timedOut.get() &&
+                        System.currentTimeMillis() < deadlineMs
+                    ) {
+                        phaseLabel.set("Public failed (${publicElapsedSec}s) — retrying with cookies")
+                        onStatus("${phaseLabel.get()}...")
+                        response = runWithAutoRepair(useCookies = true)
+                        if (timedOut.get()) {
+                            throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
+                        }
+                        rawJson = response.out.trim()
+                        parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
+                    }
+
+                    if (rawJson.isEmpty()) {
+                        val err = pickUsefulStderr(response.err)
+                        throw IllegalStateException(
+                            err.ifBlank { "No downloadable links found by yt-dlp." }
+                        )
+                    }
+                    val (info, mapped) = parsed ?: parseResult(rawJson)
+                    if (mapped.candidates.isEmpty()) {
+                        val formatsCount = info.formats?.size ?: 0
+                        val stderrHint = pickUsefulStderr(response.err)
+                        val detail = buildString {
+                            append("formats=$formatsCount")
+                            if (stderrHint.isNotBlank()) append(" | $stderrHint")
+                        }
+                        throw IllegalStateException("No usable MP4/media links ($detail)")
+                    }
+                    mapped
+                } finally {
+                    watchdog.cancel()
                 }
             }
-
-            fun parseResult(rawJson: String): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
-                val rawInfo = json.decodeFromString<YtDlpVideoInfo>(rawJson)
-                val info = if (!rawInfo.formats.isNullOrEmpty() || !rawInfo.url.isNullOrBlank()) {
-                    rawInfo
-                } else {
-                    rawInfo.entries?.firstOrNull { !it.formats.isNullOrEmpty() || !it.url.isNullOrBlank() }
-                        ?: rawInfo
-                }
-                val mapped = mapInfoToCandidates(
-                    info = info,
-                    pageUrl = pageUrl,
-                    fallbackUserAgent = userAgent,
-                    fallbackCookie = cookieHeader,
-                )
-                return info to mapped
-            }
-
-            fun pickUsefulStderr(stderr: String): String {
-                val lines = stderr.lineSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && "ffmpeg-location" !in it }
-                    .toList()
-                return (lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) }
-                    ?: lines.lastOrNull())
-                    ?.take(160)
-                    .orEmpty()
-            }
-
-            // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
-            var response = runWithAutoRepair(useCookies = !isYt)
-            var rawJson = response.out.trim()
-            if (rawJson.isEmpty() && ("ZipImportError" in response.err || "bad local file header" in response.err)) {
-                onStatus("Repairing yt-dlp engine...")
-                YtDlpRuntime.repairCorruptedBinary(context)
-                initialized = true
-                response = executeExtract(useCookies = !isYt)
-                rawJson = response.out.trim()
-            }
-
-            var parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
-            if ((rawJson.isEmpty() || parsed == null || parsed.second.candidates.isEmpty()) && isYt && cookieFile != null) {
-                onStatus("Retrying with session cookies...")
-                response = runWithAutoRepair(useCookies = true)
-                rawJson = response.out.trim()
-                parsed = rawJson.takeIf { it.isNotEmpty() }?.let { runCatching { parseResult(it) }.getOrNull() }
-            }
-
-            if (rawJson.isEmpty()) {
-                val err = pickUsefulStderr(response.err)
-                throw IllegalStateException(
-                    err.ifBlank { "No downloadable links found by yt-dlp." }
-                )
-            }
-            val (info, mapped) = parsed ?: parseResult(rawJson)
-            if (mapped.candidates.isEmpty()) {
-                val formatsCount = info.formats?.size ?: 0
-                val stderrHint = pickUsefulStderr(response.err)
-                val detail = buildString {
-                    append("formats=$formatsCount")
-                    if (stderrHint.isNotBlank()) append(" | $stderrHint")
-                }
-                throw IllegalStateException("No usable MP4/media links ($detail)")
-            }
-            mapped
         } finally {
             runCatching { cookieFile?.delete() }
         }
@@ -321,6 +377,9 @@ class YtDlpLinkExtractor(
                     pairedAudioExt = pairedAudio?.ext,
                     ytDlpFormatId = format.formatId?.takeIf { it.isNotBlank() },
                     ytDlpAudioFormatId = pairedAudio?.formatId,
+                    vcodec = format.vcodec?.takeIf { !it.equals("none", ignoreCase = true) },
+                    acodec = (if (effectiveHasAudio) format.acodec else pairedAudio?.acodec)
+                        ?.takeIf { !it.equals("none", ignoreCase = true) },
                 ),
                 headers = headers,
                 pageUrl = pageUrl,
@@ -353,6 +412,8 @@ class YtDlpLinkExtractor(
                         hasVideo = true,
                         hasAudio = true,
                         groupTitle = title,
+                        vcodec = info.vcodec?.takeIf { !it.equals("none", ignoreCase = true) },
+                        acodec = info.acodec?.takeIf { !it.equals("none", ignoreCase = true) },
                     ),
                     headers = buildMergedHeaders(
                         formatHeaders = info.httpHeaders,
@@ -376,16 +437,40 @@ class YtDlpLinkExtractor(
                 else -> false
             }
         }
-        val finalCandidates = if (preferredCandidates.any { it.item.hasVideo }) {
+        val baseCandidates = if (preferredCandidates.any { it.item.hasVideo }) {
             preferredCandidates
         } else {
             candidates
         }
 
+        // Prefer H.264 (avc1/h264) + AAC (mp4a/aac) MP4 for MX Player HW+ compatibility at equal quality.
+        // Note: -c copy remuxing cannot transcode unsupported codecs (e.g. AV1/VP9) into H.264.
+        val finalCandidates = baseCandidates.sortedWith(
+            compareByDescending<ExtractedGrabberCandidate> { it.item.hasVideo }
+                .thenByDescending { it.item.qualityScore }
+                .thenByDescending { mxHwPlusCodecRank(it.item) }
+                .thenByDescending { it.item.sizeBytes ?: 0L }
+        )
+
         return YtDlpExtractionResult(
             title = title.takeIf { it != "video" || rawTitle.isNotBlank() },
             candidates = finalCandidates,
         )
+    }
+
+    private fun mxHwPlusCodecRank(item: GrabberDetectedItem): Int {
+        val v = item.vcodec?.lowercase(Locale.US).orEmpty()
+        val a = item.acodec?.lowercase(Locale.US).orEmpty()
+        val fmt = item.formatLabel?.lowercase(Locale.US).orEmpty()
+        val isH264 = v.startsWith("avc") || v.startsWith("h264")
+        val isAac = a.startsWith("mp4a") || a.startsWith("aac")
+        return when {
+            fmt == "mp4" && isH264 && isAac -> 4
+            fmt == "mp4" && isH264 -> 3
+            fmt == "mp4" && isAac -> 2
+            fmt == "mp4" -> 1
+            else -> 0
+        }
     }
 
     private fun pickBestAudioForVideo(
@@ -401,8 +486,15 @@ class YtDlpLinkExtractor(
         val isWebmFamily = videoExt == "webm" || videoCodec.startsWith("vp8") || videoCodec.startsWith("vp9")
 
         val preferred = when {
-            isMp4Family -> audioPool.filter {
-                it.ext == "m4a" || it.ext == "aac" || it.acodec.startsWith("mp4a")
+            isMp4Family -> {
+                val aacOnly = audioPool.filter {
+                    it.acodec.startsWith("mp4a") || it.acodec.startsWith("aac")
+                }
+                if (aacOnly.isNotEmpty()) {
+                    aacOnly
+                } else {
+                    audioPool.filter { it.ext == "m4a" || it.ext == "aac" }
+                }
             }
             isWebmFamily -> audioPool.filter {
                 it.ext == "webm" || it.ext == "opus" || it.acodec.startsWith("opus") || it.acodec.startsWith("vorbis")
@@ -549,6 +641,10 @@ class YtDlpLinkExtractor(
             file.writeText(lines.joinToString("\n", postfix = "\n"))
             file
         }.getOrNull()
+    }
+
+    companion object {
+        private const val TOTAL_EXTRACT_DEADLINE_MS = 75_000L
     }
 }
 

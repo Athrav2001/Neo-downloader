@@ -4,7 +4,11 @@ import android.content.Context
 import com.neo.downloader.downloaditem.http.YtDlpFallbackHandler
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,6 +32,11 @@ object YtDlpRuntime {
 
     @Volatile
     private var updateCheckedThisSession = false
+
+    suspend fun prewarm(context: Context): Unit = withContext(Dispatchers.IO) {
+        ensureInitialized(context)
+        runCatching { ensureUpdatedIfDue(context) }
+    }
 
     suspend fun ensureInitialized(context: Context): Unit = withContext(Dispatchers.IO) {
         if (initialized) return@withContext
@@ -119,8 +128,6 @@ class AndroidYtDlpFallbackHandler(
         onProgress: (percent: Float) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         YtDlpRuntime.ensureInitialized(context)
-        // Best-effort update before downloading so outdated 2025 extractors don't 403 on YouTube.
-        runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
 
         outputFile.parentFile?.mkdirs()
         val request = YoutubeDLRequest(pageUrl).apply {
@@ -143,11 +150,47 @@ class AndroidYtDlpFallbackHandler(
         }
 
         suspend fun executeOnce(): com.yausername.youtubedl_android.YoutubeDLResponse {
-            return YtDlpRuntime.withExecutionGuard {
-                YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
-                    if (progress >= 0f && progress <= 100f) {
-                        onProgress(progress)
+            val startedAt = System.currentTimeMillis()
+            val lastActivityMs = java.util.concurrent.atomic.AtomicLong(startedAt)
+            val timedOutReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
+            return coroutineScope {
+                val watchdog = launch(Dispatchers.IO) {
+                    while (true) {
+                        delay(WATCHDOG_POLL_MS)
+                        val now = System.currentTimeMillis()
+                        val idleMs = now - lastActivityMs.get()
+                        val totalMs = now - startedAt
+                        if (idleMs >= STALL_TIMEOUT_MS) {
+                            timedOutReason.set("yt-dlp stalled (no progress for ${STALL_TIMEOUT_MS / 1000}s)")
+                            cancel(processId)
+                            break
+                        }
+                        if (totalMs >= OVERALL_TIMEOUT_MS) {
+                            timedOutReason.set("yt-dlp timed out after ${OVERALL_TIMEOUT_MS / 60_000} minutes")
+                            cancel(processId)
+                            break
+                        }
                     }
+                }
+                try {
+                    val result = YtDlpRuntime.withExecutionGuard {
+                        YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
+                            lastActivityMs.set(System.currentTimeMillis())
+                            if (progress >= 0f && progress <= 100f) {
+                                onProgress(progress)
+                            }
+                        }
+                    }
+                    timedOutReason.get()?.let { throw IllegalStateException(it) }
+                    result
+                } catch (ce: CancellationException) {
+                    cancel(processId)
+                    throw ce
+                } catch (e: Exception) {
+                    timedOutReason.get()?.let { throw IllegalStateException(it, e) }
+                    throw e
+                } finally {
+                    watchdog.cancel()
                 }
             }
         }
@@ -203,5 +246,11 @@ class AndroidYtDlpFallbackHandler(
             host.endsWith(".youtube.com") ||
             host == "youtu.be" ||
             host.endsWith(".youtu.be")
+    }
+
+    companion object {
+        private const val WATCHDOG_POLL_MS = 5_000L
+        private const val STALL_TIMEOUT_MS = 45_000L
+        private const val OVERALL_TIMEOUT_MS = 20L * 60L * 1000L
     }
 }

@@ -197,14 +197,23 @@ class NDMWebViewClient(
         }
     }
 
+    @Volatile
+    private var currentPageUrl: String? = null
+
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         if (request != null && isAdBlockEnabled()) {
             if (request.isForMainFrame) {
                 return super.shouldInterceptRequest(view, request)
             }
             val requestUrlString = request.url.toString()
-            val pageUrlFromHeaders = request.requestHeaders["Referer"]
-                ?: (view as? NDMWebView)?.openedBy
+            val ndmWebView = view as? NDMWebView
+            val tabUrl = ndmWebView?.tabId
+                ?.let { browserComponent.getTabById(it)?.tabState?.lastLoadedUrl }
+                ?.takeIf { it.isNotBlank() }
+            val pageUrlFromHeaders = request.requestHeaders["Referer"]?.takeIf { it.isNotBlank() }
+                ?: ndmWebView?.openedBy?.takeIf { it.isNotBlank() }
+                ?: tabUrl
+                ?: currentPageUrl?.takeIf { it.isNotBlank() }
             if (isCriticalBrowsingRequest(requestUrlString, pageUrlFromHeaders)) {
                 return super.shouldInterceptRequest(view, request)
             }
@@ -260,8 +269,10 @@ class NDMWebViewClient(
             isHostOrSubdomain(reqHost, "gstatic.com") ||
             isHostOrSubdomain(reqHost, "googleapis.com") ||
             isHostOrSubdomain(reqHost, "youtube.com") ||
+            isHostOrSubdomain(reqHost, "youtu.be") ||
             isHostOrSubdomain(reqHost, "googlevideo.com") ||
-            isHostOrSubdomain(reqHost, "ytimg.com")
+            isHostOrSubdomain(reqHost, "ytimg.com") ||
+            isHostOrSubdomain(reqHost, "ggpht.com")
     }
 
     private fun isHostOrSubdomain(host: String, domain: String): Boolean {
@@ -309,6 +320,9 @@ class NDMWebViewClient(
 
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
+        if (!url.isNullOrBlank()) {
+            currentPageUrl = url
+        }
         injectUniversalGrabber(view)
         if (isAdBlockEnabled()) {
             val activeUrl = view.url ?: url.orEmpty()

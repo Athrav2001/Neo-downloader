@@ -40,6 +40,8 @@ data class GrabberDetectedItem(
     val pairedAudioExt: String? = null,
     val ytDlpFormatId: String? = null,
     val ytDlpAudioFormatId: String? = null,
+    val vcodec: String? = null,
+    val acodec: String? = null,
 ) {
     val isVideoOnly: Boolean
         get() = hasVideo && !hasAudio

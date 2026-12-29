@@ -108,12 +108,10 @@ abstract class DownloadJob(
             try {
                 onDownloadFinishedBeforeComplete()
             } catch (e: Exception) {
-                if (ExceptionUtils.isNormalCancellation(e)) {
-                    finishing.set(false)
-                    pause(e)
-                    return@launch
-                }
                 e.printStackTrace()
+                finishing.set(false)
+                pause(e)
+                return@launch
             }
             downloadItem.status = DownloadStatus.Completed
             downloadItem.completeTime = System.currentTimeMillis()
