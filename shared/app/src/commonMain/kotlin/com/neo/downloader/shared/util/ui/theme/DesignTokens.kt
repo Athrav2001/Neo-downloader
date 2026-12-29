@@ -11,16 +11,16 @@ import androidx.compose.ui.unit.dp
  */
 @Stable
 object NeoDesignTokens {
-    // Dark-first charcoal & navy surfaces
+    // Dark-first pure AMOLED black surfaces
     object DarkPalette {
-        val background = Color(0xFF0A0D14)
-        val surface = Color(0xFF111622)
-        val surfaceElevated = Color(0xFF171E2E)
-        val border = Color(0xFF253047)
+        val background = Color(0xFF000000)
+        val surface = Color(0xFF0B0D12)
+        val surfaceElevated = Color(0xFF12161F)
+        val border = Color(0xFF1F2736)
         val borderActive = Color(0xFF00E5FF)
-        val onBackground = Color(0xFFF3F6FC)
-        val onSurface = Color(0xFFE6ECF7)
-        val textSecondary = Color(0xFF96A3BA)
+        val onBackground = Color(0xFFF5F7FC)
+        val onSurface = Color(0xFFE8EDF7)
+        val textSecondary = Color(0xFF94A1B8)
         val accentCyan = Color(0xFF00D8F5)
         val accentViolet = Color(0xFF8B5CF6)
     }

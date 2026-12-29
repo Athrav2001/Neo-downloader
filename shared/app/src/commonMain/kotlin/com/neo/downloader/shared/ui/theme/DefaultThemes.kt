@@ -7,7 +7,7 @@ import com.neo.downloader.shared.util.ui.theme.NeoDesignTokens
 object DefaultThemes {
     val dark = MyColors(
         id = "dark",
-        name = "Neo Midnight",
+        name = "AMOLED Neon",
         primary = NeoDesignTokens.DarkPalette.accentCyan,
         primaryVariant = Color(0xFF00B4D8),
         onPrimary = Color(0xFF06131A),
