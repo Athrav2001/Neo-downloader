@@ -219,19 +219,20 @@ fun HomePage(component: HomeComponent) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                             ) {
+                                val borderColor = myColors.onSurface.copy(alpha = 0.14f)
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .background(
-                                            color = myColors.surface,
-                                            shape = androidx.compose.foundation.shape.CircleShape,
-                                        )
-                                        .silentClickable { component.openBrowser() },
+                                        .border(1.dp, borderColor, CircleShape)
+                                        .background(color = myColors.surface, shape = CircleShape)
+                                        .silentClickable {
+                                            component.setIsShowingSearch(!component.isShowingSearch.value)
+                                        },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     com.neo.downloader.shared.util.ui.widget.MyIcon(
-                                        icon = com.neo.downloader.shared.util.ui.icon.MyIcons.earth,
-                                        contentDescription = "Browser",
+                                        icon = com.neo.downloader.shared.util.ui.icon.MyIcons.search,
+                                        contentDescription = "Search",
                                         modifier = Modifier.size(20.dp),
                                         tint = myColors.onSurface,
                                     )
@@ -239,18 +240,16 @@ fun HomePage(component: HomeComponent) {
                                 Box(
                                     modifier = Modifier
                                         .size(48.dp)
-                                        .background(
-                                            color = myColors.surface,
-                                            shape = androidx.compose.foundation.shape.CircleShape,
-                                        )
+                                        .border(1.dp, borderColor, CircleShape)
+                                        .background(color = myColors.surface, shape = CircleShape)
                                         .silentClickable {
-                                            component.setIsMainMenuShowing(!component.isMainMenuShowing.value)
+                                            component.setIsSortMenuShowing(!component.isSortMenuShowing.value)
                                         },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     com.neo.downloader.shared.util.ui.widget.MyIcon(
-                                        icon = com.neo.downloader.shared.util.ui.icon.MyIcons.menu,
-                                        contentDescription = "Menu",
+                                        icon = com.neo.downloader.shared.util.ui.icon.MyIcons.sortDown,
+                                        contentDescription = "Sort",
                                         modifier = Modifier.size(20.dp),
                                         tint = myColors.onSurface,
                                     )
@@ -295,6 +294,8 @@ fun HomePage(component: HomeComponent) {
                         modifier = Modifier
                             .weight(1f),
                         contentPadding = params.paddingValues,
+                        onAddLinkClick = { component.openEnterNewURLWindow() },
+                        onOpenBrowserClick = { component.openBrowser() },
                     )
                 }
                 AnimatedVisibility(

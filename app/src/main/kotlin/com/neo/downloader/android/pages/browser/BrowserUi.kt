@@ -1644,16 +1644,26 @@ fun AddressBar(
                 onRequestAddBookmark = onRequestAddBookmark,
             )
         }
-        Spacer(Modifier.height(mySpacings.mediumSpace))
+        Spacer(Modifier.height(10.dp))
+        val navPillShape = RoundedCornerShape(999.dp)
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .clip(navPillShape)
+                .border(
+                    1.dp,
+                    if (myColors.isLight) myColors.onSurface / 0.12f else myColors.primary / 0.24f,
+                    navPillShape,
+                )
+                .background(myColors.background.copy(alpha = 0.72f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BrowserBottomBarSlot {
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(navPillShape)
                         .clickable {
                             browserComponent.goHome()
                         },
@@ -1671,7 +1681,7 @@ fun AddressBar(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(navPillShape)
                         .clickable { isTabListVisible = !isTabListVisible },
                     contentAlignment = Alignment.Center,
                 ) {
