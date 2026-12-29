@@ -168,6 +168,8 @@ class YtDlpLinkExtractor(
 
             val protocol = format.protocol?.lowercase(Locale.US).orEmpty()
             val isStream = "m3u8" in protocol || directUrl.lowercase(Locale.US).contains(".m3u8")
+            if (effectiveHasVideo && !isStream && ext != "mp4") return@forEach
+            if (!effectiveHasVideo && effectiveHasAudio && !isStream && ext != "m4a" && ext != "mp4") return@forEach
             val kind = classifyGrabberMediaKind(
                 url = directUrl,
                 ext = ext,

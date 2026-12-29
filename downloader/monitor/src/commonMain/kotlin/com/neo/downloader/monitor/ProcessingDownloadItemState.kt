@@ -22,7 +22,7 @@ sealed interface ProcessingDownloadItemState : IDownloadItemState {
 
     val isWaiting: Boolean
 
-    fun canBePaused() = isWaiting || status is DownloadJobStatus.IsActive
+    fun canBePaused() = isWaiting || (status is DownloadJobStatus.IsActive && status !is DownloadJobStatus.PreparingFile)
     fun canBeResumed() = status is DownloadJobStatus.CanBeResumed && !isWaiting
 }
 

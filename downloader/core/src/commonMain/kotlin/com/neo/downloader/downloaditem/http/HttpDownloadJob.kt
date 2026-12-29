@@ -891,9 +891,9 @@ class HttpDownloadJob(
         var tempMergedFile: File? = null
 
         try {
-            _status.value = DownloadJobStatus.PreparingFile(null)
+            _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
             var audioDownloaded = false
-            val skipDirectAudio = downloadItem.useYtDlpFallback && canUseYtDlpAudioFallback()
+            val skipDirectAudio = (downloadItem.useYtDlpFallback || isGoogleVideoUrl(audioUrl)) && canUseYtDlpAudioFallback()
             if (!skipDirectAudio) {
                 audioDownloaded = runCatching {
                     val audioCredentials = HttpDownloadCredentials(
@@ -929,16 +929,24 @@ class HttpDownloadJob(
                                     val percent = ((downloaded * 100L) / totalLength).toInt().coerceIn(0, 99)
                                     if (percent != lastPercent) {
                                         lastPercent = percent
-                                        _status.value = DownloadJobStatus.PreparingFile(percent)
+                                        _status.value = DownloadJobStatus.PreparingFile(
+                                            percent = percent,
+                                            label = "Downloading audio...",
+                                        )
                                     }
                                 }
                             }
                             out.flush()
                         }
+                        if (totalLength > 0L && downloaded < totalLength) {
+                            tempAudioFile.delete()
+                            return@runCatching false
+                        }
                         tempAudioFile.exists() && tempAudioFile.length() > 0L
                     }
                 }.getOrElse { err ->
                     if (ExceptionUtils.isNormalCancellation(err)) throw err
+                    runCatching { tempAudioFile.delete() }
                     false
                 }
             }
@@ -947,6 +955,7 @@ class HttpDownloadJob(
                 val pageUrl = downloadItem.downloadPage
                 val audioFormatId = downloadItem.ytDlpAudioFormatId
                 if (handler != null && !pageUrl.isNullOrBlank() && !audioFormatId.isNullOrBlank()) {
+                    runCatching { tempAudioFile.delete() }
                     handler.downloadToFile(
                         pageUrl = pageUrl,
                         formatId = audioFormatId,
@@ -954,7 +963,10 @@ class HttpDownloadJob(
                         userAgent = downloadItem.userAgent,
                         processId = ytDlpAudioProcessId,
                     ) { percent ->
-                        _status.value = DownloadJobStatus.PreparingFile(percent.toInt().coerceIn(0, 99))
+                        _status.value = DownloadJobStatus.PreparingFile(
+                            percent = percent.toInt().coerceIn(0, 99),
+                            label = "Downloading audio...",
+                        )
                     }
                     audioDownloaded = tempAudioFile.exists() && tempAudioFile.length() > 0L
                 }
@@ -963,7 +975,7 @@ class HttpDownloadJob(
                 return
             }
 
-            _status.value = DownloadJobStatus.PreparingFile(99)
+            _status.value = DownloadJobStatus.PreparingFile(null, label = "Merging video & audio...")
             val originalExt = videoFile.extension.lowercase(Locale.US).ifBlank { "mp4" }
             val candidateExts = when {
                 originalExt == "mp4" -> listOf("mp4", "mkv")

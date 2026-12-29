@@ -25,7 +25,10 @@ fun createStatusString(it: IDownloadItemState): StringSource {
         DownloadJobStatus.Downloading -> Res.string.downloading
         DownloadJobStatus.Finished -> Res.string.finished
         DownloadJobStatus.IDLE -> Res.string.idle
-        is DownloadJobStatus.PreparingFile -> Res.string.preparing_file
+        is DownloadJobStatus.PreparingFile -> return status.label
+            ?.takeIf { it.isNotBlank() }
+            ?.asStringSource()
+            ?: Res.string.preparing_file.asStringSource()
         DownloadJobStatus.Resuming -> Res.string.resuming
         is DownloadJobStatus.Retrying -> Res.string.retrying
     }.asStringSource()
