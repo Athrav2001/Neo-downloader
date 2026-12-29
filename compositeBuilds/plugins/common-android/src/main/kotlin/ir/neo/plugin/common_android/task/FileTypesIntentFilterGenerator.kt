@@ -58,11 +58,11 @@ internal abstract class GenerateFileTypesManifest : DefaultTask() {
         extension: String,
         repeat: Int = 4
     ): List<String> {
-        val first = """\\.$extension"""
-        return buildList{
+        val first = """\.$extension"""
+        return buildList {
             add(".*$first")
-            repeat(repeat){
-                add(".*${"""\\..*""".repeat(it)}$first.*")
+            repeat(repeat) {
+                add(".*${"""\..*""".repeat(it)}$first.*")
             }
         }
     }

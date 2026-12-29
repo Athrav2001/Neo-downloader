@@ -399,8 +399,6 @@ val updaterModule = module {
         }
     }
     single<UpdateApplier> {
-        val definedPaths = get<DefinedPaths>()
-        definedPaths.updateDownloadLocation
         AndroidDirectLinkUpdateApplier(
             updateDownloader = UpdateDownloaderViaDownloadSystem(
                 get(),
@@ -552,9 +550,8 @@ fun getAppModule(context: NDMApp) = module {
             .Builder()
             .protocols(listOf(Protocol.HTTP_1_1))
             .dispatcher(Dispatcher().apply {
-                //bypass limit on concurrent connections!
-                maxRequests = Int.MAX_VALUE
-                maxRequestsPerHost = Int.MAX_VALUE
+                maxRequests = 128
+                maxRequestsPerHost = 64
             })
             .sslSocketFactory(
                 appSSLFactoryProvider.createSSLSocketFactory(),

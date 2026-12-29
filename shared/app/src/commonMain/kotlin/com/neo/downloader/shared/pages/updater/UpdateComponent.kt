@@ -43,6 +43,8 @@ class UpdateComponent(
         updateApplierJob = scope.launch {
             try {
                 updateManager.update()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 showMessage(e)
             }

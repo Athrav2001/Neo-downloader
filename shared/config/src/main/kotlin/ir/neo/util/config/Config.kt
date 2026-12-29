@@ -152,7 +152,9 @@ class MapConfig() : Config {
     }
 
     override fun toMap(): Map<String, Any?> {
-        return map.toMap()
+        return synchronized(map) {
+            map.toMap()
+        }
     }
 
     override fun toString(): String {
@@ -160,16 +162,19 @@ class MapConfig() : Config {
     }
 
     override fun equals(other: Any?): Boolean {
-        val otherMap = when(other){
-            is MapConfig -> other.map
+        val thisSnapshot = toMap()
+        val otherMap = when (other) {
+            is MapConfig -> other.toMap()
             is Config -> other.toMap()
-            else -> null
+            else -> return false
         }
-        return map == otherMap
+        return thisSnapshot == otherMap
     }
 
     override fun hashCode(): Int {
-        return map.hashCode()
+        return synchronized(map) {
+            map.hashCode()
+        }
     }
 
 }

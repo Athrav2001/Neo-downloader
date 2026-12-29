@@ -4,9 +4,16 @@ fun wildcardMatch(
     pattern: String,
     input: String,
 ): Boolean {
-    return pattern
-        .split("*")
-        .joinToString(".*") { Regex.escape(it) }
-        .toRegex(RegexOption.IGNORE_CASE)
-        .containsMatchIn(input)
+    if (pattern.isEmpty()) return true
+    val p = pattern.lowercase()
+    val s = input.lowercase()
+    val parts = p.split('*').filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return true
+    var searchFrom = 0
+    for (part in parts) {
+        val idx = s.indexOf(part, startIndex = searchFrom)
+        if (idx < 0) return false
+        searchFrom = idx + part.length
+    }
+    return true
 }

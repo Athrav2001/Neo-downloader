@@ -1,16 +1,28 @@
 package com.neo.downloader.android.pages.browser.adblock
 
+import android.content.Context
 import java.io.File
 
 object AdBlockStoragePaths {
-    private val baseDirFile = File("/storage/emulated/0/Download/NDM/.adblocker_Neo")
+    @Volatile
+    private var initializedBaseDir: File? = null
 
-    fun baseDir(): File = baseDirFile
+    fun init(context: Context) {
+        initializedBaseDir = context.applicationContext.filesDir.resolve("adblock").apply {
+            mkdirs()
+        }
+    }
 
-    fun sourcesFile(): File = baseDirFile.resolve("adBlockSources.json")
+    fun baseDir(): File {
+        return requireNotNull(initializedBaseDir) {
+            "AdBlockStoragePaths.init(context) must be called before accessing AdBlock storage."
+        }
+    }
 
-    fun hostsFile(): File = baseDirFile.resolve("adBlockHosts.txt")
+    fun sourcesFile(): File = baseDir().resolve("adBlockSources.json")
 
-    fun sourceHostsDir(): File = baseDirFile.resolve("adBlockSourceHosts")
+    fun hostsFile(): File = baseDir().resolve("adBlockHosts.txt")
+
+    fun sourceHostsDir(): File = baseDir().resolve("adBlockSourceHosts")
 }
 

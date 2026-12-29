@@ -110,22 +110,26 @@ val androidBinaries by tasks.registering {
     inputs.dir(signedApks)
     outputs.dir(ciDir.binariesDir)
     doLast {
-        // at the moment we only have one apk
-        // if I decided to add multiple targets (arm64 x64 etc..)
-        // ... I need to extract arch and use forEach instead of first
-        val signedApk = signedApks.get().listFiles()
-            .first { it.name.endsWith(".apk") }
-        val outputFileName = CiUtils.getTargetFileName(
-            getAppName(),
-            getAppVersion(),
-            InstallerTargetFormat.Apk,
-            null,
-        )
-        CiUtils.copyAndHashToDestination(
-            src = signedApk,
-            destinationFolder = ciDir.binariesDir.get().asFile,
-            name = outputFileName,
-        )
+        val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86", "universal")
+        val apkFiles = signedApks.get().listFiles().orEmpty()
+            .filter { it.name.endsWith(".apk") }
+        require(apkFiles.isNotEmpty()) {
+            "No signed APKs found in ${signedApks.get().absolutePath}"
+        }
+        apkFiles.forEach { signedApk ->
+            val arch = knownAbis.firstOrNull { abi -> signedApk.name.contains(abi, ignoreCase = true) }
+            val outputFileName = CiUtils.getTargetFileName(
+                getAppName(),
+                getAppVersion(),
+                InstallerTargetFormat.Apk,
+                arch,
+            )
+            CiUtils.copyAndHashToDestination(
+                src = signedApk,
+                destinationFolder = ciDir.binariesDir.get().asFile,
+                name = outputFileName,
+            )
+        }
     }
 }
 

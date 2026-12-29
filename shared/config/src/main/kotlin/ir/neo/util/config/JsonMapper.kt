@@ -33,10 +33,13 @@ class JsonObjectToMap {
         primitive.booleanOrNull?.let {
             return it
         }
-        if (primitive.content.contains(".")) {
-            return primitive.double
+        primitive.longOrNull?.let {
+            return it
         }
-        return primitive.long
+        primitive.doubleOrNull?.let {
+            return it
+        }
+        return primitive.content
     }
 }
 

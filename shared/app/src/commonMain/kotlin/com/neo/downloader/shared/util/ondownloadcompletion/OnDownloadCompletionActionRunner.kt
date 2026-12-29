@@ -32,6 +32,7 @@ class OnDownloadCompletionActionRunner(
                         runCatching {
                             completionAction.onDownloadCompleted(downloadItem)
                         }.onFailure { e ->
+                            if (e is kotlinx.coroutines.CancellationException) throw e
                             e.printStackTrace()
                         }
                     }
@@ -39,6 +40,7 @@ class OnDownloadCompletionActionRunner(
             .launchIn(scope)
     }
 
+    @Synchronized
     fun stopListening() {
         job?.cancel()
         job = null

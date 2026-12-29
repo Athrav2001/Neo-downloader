@@ -30,6 +30,9 @@ kotlin {
                 implementation("com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1")
             }
         }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
+        }
     }
 }
 android {
