@@ -22,11 +22,13 @@ private val ZeroCornerSize = CornerSize(0.dp)
 data class MyShapes(
     val defaultRounded: RoundedCornerShape,
 ) {
-    val bottomSheet = defaultRounded.copy(
-        bottomStart = ZeroCornerSize,
-        bottomEnd = ZeroCornerSize,
+    val bottomSheet = RoundedCornerShape(
+        topStart = 32.dp,
+        topEnd = 32.dp,
+        bottomStart = 0.dp,
+        bottomEnd = 0.dp,
     )
-    val dialog = defaultRounded
+    val dialog = RoundedCornerShape(28.dp)
     fun createSheetWithCustomEdges(
         topStart: Boolean,
         bottomStart: Boolean,

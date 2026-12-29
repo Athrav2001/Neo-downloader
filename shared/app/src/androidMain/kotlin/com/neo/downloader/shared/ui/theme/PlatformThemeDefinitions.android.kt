@@ -58,7 +58,7 @@ private val androidTextSizes = TextSizes(
 )
 
 private val androidShapes = MyShapes(
-    defaultRounded = RoundedCornerShape(18.dp),
+    defaultRounded = RoundedCornerShape(24.dp),
 )
 
 @Composable
