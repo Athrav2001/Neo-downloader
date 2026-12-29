@@ -6,6 +6,7 @@ import com.neo.downloader.connection.IResponseInfo
 import com.neo.downloader.destination.DestWriter
 import com.neo.downloader.exception.DownloadValidationException
 import com.neo.downloader.exception.PartTooManyErrorException
+import com.neo.downloader.exception.UnSuccessfulResponseException
 import com.neo.downloader.utils.ExceptionUtils
 import com.neo.downloader.utils.printStackIfNOtUsual
 import kotlinx.coroutines.CoroutineScope
@@ -172,6 +173,10 @@ abstract class PartDownloader<
                 CanRetryResult.NoAndStopDownloadJob
             } else {
                 CanRetryResult.Yes
+            }
+
+            e is UnSuccessfulResponseException && e.code in setOf(401, 403, 404, 410) -> {
+                CanRetryResult.NoAndStopDownloadJob
             }
 
             else -> {

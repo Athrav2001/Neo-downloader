@@ -330,15 +330,29 @@ class HttpDownloadJob(
             )
         } else {
             if (supportsConcurrent == true) {
-                //split parts
-                setParts(
-                    splitToRange(
-                        minPartSize = downloadManager.settings.minPartSize,
-                        maxPartCount = getRequestedPartitionCount().toLong(),
-                        size = downloadItem.contentLength,
-                    ).map {
-                        RangedPart(it.first, it.last)
-                    })
+                val requestedCount = getRequestedPartitionCount()
+                val size = downloadItem.contentLength
+                if (requestedCount == 1 && isChunkedSingleConnectionHost(downloadItem.link) && size > GOOGLEVIDEO_CHUNK_SIZE_BYTES) {
+                    // Use sequential 10 MiB chunks (like yt-dlp --http-chunk-size 10M) while staying strictly at 1 active connection.
+                    val chunkRanges = mutableListOf<RangedPart>()
+                    var start = 0L
+                    while (start < size) {
+                        val end = (start + GOOGLEVIDEO_CHUNK_SIZE_BYTES - 1L).coerceAtMost(size - 1L)
+                        chunkRanges.add(RangedPart(start, end))
+                        start = end + 1L
+                    }
+                    setParts(chunkRanges)
+                } else {
+                    //split parts
+                    setParts(
+                        splitToRange(
+                            minPartSize = downloadManager.settings.minPartSize,
+                            maxPartCount = requestedCount.toLong(),
+                            size = size,
+                        ).map {
+                            RangedPart(it.first, it.last)
+                        })
+                }
             } else {
                 setParts(
                     listOf(RangedPart(0, (downloadItem.contentLength - 1).takeIf { it >= 0 }, 0))
@@ -350,6 +364,13 @@ class HttpDownloadJob(
 //        thisLogger().info("dl_$id parts created $parts")
 
         saveState()
+    }
+
+    private fun isChunkedSingleConnectionHost(url: String): Boolean {
+        val host = runCatching {
+            java.net.URL(url).host.orEmpty().lowercase(Locale.US)
+        }.getOrDefault("")
+        return host == "googlevideo.com" || host.endsWith(".googlevideo.com")
     }
 
     private val partSplitLock = Any()
@@ -489,6 +510,10 @@ class HttpDownloadJob(
             }
             // can't proceed
             if (e is DownloadValidationException && e.isCritical()) {
+                pause(e)
+                return@launch
+            }
+            if (e is com.neo.downloader.exception.UnSuccessfulResponseException && e.code in PERMANENT_HTTP_ERROR_CODES) {
                 pause(e)
                 return@launch
             }
@@ -912,5 +937,10 @@ class HttpDownloadJob(
 
     override suspend fun extraConfigsReceived(config: DownloadJobExtraConfig) {
         // we don't have extra configs
+    }
+
+    companion object {
+        private const val GOOGLEVIDEO_CHUNK_SIZE_BYTES = 10L * 1024L * 1024L
+        private val PERMANENT_HTTP_ERROR_CODES = setOf(401, 403, 404, 410)
     }
 }

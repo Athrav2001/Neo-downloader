@@ -77,8 +77,10 @@ class YtDlpLinkExtractor(
                 addOption("--dump-single-json")
                 addOption("--no-warnings")
                 addOption("--socket-timeout", "15")
-                userAgent?.takeIf { it.isNotBlank() }?.let {
-                    addOption("--user-agent", it)
+                if (!isYouTubeUrl(pageUrl)) {
+                    userAgent?.takeIf { it.isNotBlank() }?.let {
+                        addOption("--user-agent", it)
+                    }
                 }
                 cookieFile?.let {
                     addOption("--cookies", it.absolutePath)
@@ -374,14 +376,14 @@ class YtDlpLinkExtractor(
     ): Map<String, String> {
         val headers = LinkedHashMap<String, String>()
         formatHeaders?.forEach { (k, v) ->
-            if (k.isNotBlank() && v.isNotBlank()) {
+            if (k.isNotBlank() && v.isNotBlank() && !k.equals("Range", ignoreCase = true)) {
                 headers[k] = v
             }
         }
         if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
             headers["Referer"] = pageUrl
         }
-        if (!fallbackUserAgent.isNullOrBlank() && headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+        if (!isYouTubeUrl(pageUrl) && !fallbackUserAgent.isNullOrBlank() && headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             headers["User-Agent"] = fallbackUserAgent
         }
         if (!fallbackCookie.isNullOrBlank() &&
@@ -391,6 +393,14 @@ class YtDlpLinkExtractor(
             headers["Cookie"] = fallbackCookie
         }
         return headers
+    }
+
+    private fun isYouTubeUrl(url: String): Boolean {
+        val host = runCatching { URL(url).host.orEmpty().lowercase(Locale.US) }.getOrDefault("")
+        return host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host == "youtu.be" ||
+            host.endsWith(".youtu.be")
     }
 
     private fun isSameOrigin(urlA: String, urlB: String): Boolean {

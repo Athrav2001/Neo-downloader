@@ -85,10 +85,11 @@ abstract class DownloadUiChecker<
 
 
 
+        val preserveInitialName = initialName.isNotBlank()
         linkChecker.suggestedName
-            .onEach {
-                it?.let { name ->
-                    this.name.update { name }
+            .onEach { suggested ->
+                if (suggested != null && !(preserveInitialName && credentials.value.link == initialCredentials.link)) {
+                    this.name.update { suggested }
                 }
             }.launchIn(scope)
 
