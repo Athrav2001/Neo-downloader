@@ -28,6 +28,12 @@ class AdBlocker {
         val requestHost = requestUrl.toHost() ?: return false
         val requestHostNoWww = requestHost.removePrefix("www.")
         val pageHostNoWww = pageUrl?.toHost()?.removePrefix("www.")
+        val normalizedUrl = requestUrl.lowercase(Locale.US)
+
+        // Block known first-party ad endpoints even on youtube.com / google.com.
+        if (isFirstPartyAdEndpoint(requestHostNoWww, normalizedUrl)) {
+            return true
+        }
 
         // Never block first-party resources; this prevents page/video/image load deadlocks.
         if (pageHostNoWww != null && pageHostNoWww == requestHostNoWww) {
@@ -56,8 +62,16 @@ class AdBlocker {
         }
 
         val isThirdParty = pageHostNoWww != null && pageHostNoWww != requestHostNoWww
-        val normalizedUrl = requestUrl.lowercase(Locale.US)
         return isThirdParty && adUrlMarkers.any { marker -> marker in normalizedUrl }
+    }
+
+    private fun isFirstPartyAdEndpoint(hostNoWww: String, normalizedUrl: String): Boolean {
+        val isYoutubeOrGoogle = hostNoWww == "youtube.com" ||
+            hostNoWww.endsWith(".youtube.com") ||
+            hostNoWww == "google.com" ||
+            hostNoWww.endsWith(".google.com")
+        if (!isYoutubeOrGoogle) return false
+        return firstPartyAdPathMarkers.any { marker -> marker in normalizedUrl }
     }
 
     private fun isLikelyNonAdResource(url: String): Boolean {
@@ -85,6 +99,15 @@ class AdBlocker {
     }
 
     companion object {
+        private val firstPartyAdPathMarkers = listOf(
+            "/pagead/",
+            "/api/stats/ads",
+            "/ptracking",
+            "/youtubei/v1/player/ad_break",
+            "/get_midroll_info",
+            "/pcs/activeview",
+        )
+
         private val alwaysBlockedHosts = setOf(
             "doubleclick.net",
             "googlesyndication.com",

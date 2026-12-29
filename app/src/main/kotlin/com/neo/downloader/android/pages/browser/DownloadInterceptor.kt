@@ -85,14 +85,13 @@ class DownloadInterceptor(
         userAgent: String?,
         page: String?,
         tab: NDMBrowserTab,
+        contentDisposition: String? = null,
+        mimeType: String? = null,
     ) {
         if (url == null) {
             return
         }
         if (!HttpUrlUtils.isValidUrl(url)) {
-            return
-        }
-        if (!isUsefulDownloadUrl(url)) {
             return
         }
         val webRequest = getWebRequestOrDefault(
@@ -104,15 +103,22 @@ class DownloadInterceptor(
         if (!markHandled(webRequest.url)) {
             return
         }
-        onNewDownload(
-            listOf(
-                createAddDownloadProps(
-                    webRequest = webRequest,
-                    pageTitle = tab.tabState.pageTitle,
-                    detectedItem = detectedByTab[tab.tabId]?.get(webRequest.url),
-                )
-            )
+        val guessedName = runCatching {
+            android.webkit.URLUtil.guessFileName(url, contentDisposition, mimeType)
+        }.getOrNull()?.takeIf { it.isNotBlank() && it != "downloadfile.bin" }
+        val baseProps = createAddDownloadProps(
+            webRequest = webRequest,
+            pageTitle = tab.tabState.pageTitle,
+            detectedItem = detectedByTab[tab.tabId]?.get(webRequest.url),
         )
+        val finalProps = if (guessedName != null) {
+            baseProps.copy(
+                extraConfig = baseProps.extraConfig.copy(suggestedName = guessedName)
+            )
+        } else {
+            baseProps
+        }
+        onNewDownload(listOf(finalProps))
     }
 
     fun onDetectedLinks(

@@ -5,6 +5,7 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import ir.neo.util.HttpUrlUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -60,30 +61,50 @@ class YtDlpLinkExtractor(
         if (!initialized) {
             onStatus("Preparing yt-dlp engine (first run)...")
             ensureInitialized()
-            onStatus("Checking yt-dlp updates...")
-            runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
+            // Run update check asynchronously so it never stalls link extraction for 20-30s.
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                runCatching { YtDlpRuntime.ensureUpdatedIfDue(context) }
+            }
         }
         onStatus("Extracting direct links with yt-dlp...")
 
+        val isYt = isYouTubeUrl(pageUrl)
         val cookieFile = writeTempCookieFile(pageUrl, cookieHeader)
         try {
-            val request = YoutubeDLRequest(pageUrl).apply {
-                addOption("--no-playlist")
-                addOption("--no-download")
-                addOption("--dump-single-json")
-                addOption("--no-warnings")
-                addOption("--socket-timeout", "15")
-                if (!isYouTubeUrl(pageUrl)) {
-                    userAgent?.takeIf { it.isNotBlank() }?.let {
-                        addOption("--user-agent", it)
+            suspend fun executeExtract(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
+                val request = YoutubeDLRequest(pageUrl).apply {
+                    addOption("--no-playlist")
+                    addOption("--no-download")
+                    addOption("--dump-single-json")
+                    addOption("--no-warnings")
+                    addOption("--no-check-formats")
+                    addOption("--no-write-subs")
+                    addOption("--no-write-auto-subs")
+                    addOption("--no-write-thumbnail")
+                    addOption("--no-write-comments")
+                    addOption("--socket-timeout", "12")
+                    if (isYt) {
+                        addOption("--extractor-args", "youtube:skip=translated_subs,dash,hls")
+                    } else {
+                        userAgent?.takeIf { it.isNotBlank() }?.let {
+                            addOption("--user-agent", it)
+                        }
+                    }
+                    if (useCookies && cookieFile != null) {
+                        addOption("--cookies", cookieFile.absolutePath)
                     }
                 }
-                cookieFile?.let {
-                    addOption("--cookies", it.absolutePath)
-                }
+                return YoutubeDL.getInstance().execute(request, processId, null)
             }
-            val response = YoutubeDL.getInstance().execute(request, processId, null)
-            val rawJson = response.out.trim()
+
+            // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
+            var response = executeExtract(useCookies = !isYt)
+            var rawJson = response.out.trim()
+            if (rawJson.isEmpty() && isYt && cookieFile != null) {
+                onStatus("Retrying with session cookies...")
+                response = executeExtract(useCookies = true)
+                rawJson = response.out.trim()
+            }
             if (rawJson.isEmpty()) {
                 val err = response.err.trim().lineSequence().lastOrNull().orEmpty()
                 throw IllegalStateException(

@@ -120,13 +120,15 @@ class WebViewRegistry(
                     false
                 }
             }
-            webView.setDownloadListener { url, userAgent, _, _, _ ->
+            webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
                 scope.launch(Dispatchers.Main) {
                     browserComponent.downloadInterceptor.onDownloadStart(
-                        url,
-                        userAgent,
-                        webView.originalUrl ?: webView.openedBy,
-                        tab,
+                        url = url,
+                        userAgent = userAgent,
+                        page = webView.originalUrl ?: webView.openedBy,
+                        tab = tab,
+                        contentDisposition = contentDisposition,
+                        mimeType = mimeType,
                     )
                 }
             }
@@ -200,13 +202,15 @@ class NDMWebViewClient(
             if (request.isForMainFrame) {
                 return super.shouldInterceptRequest(view, request)
             }
+            val requestUrlString = request.url.toString()
             val pageUrlFromHeaders = request.requestHeaders["Referer"]
                 ?: (view as? NDMWebView)?.openedBy
-            if (isCriticalBrowsingRequest(request.url.toString(), pageUrlFromHeaders)) {
+            val isExplicitAd = isExplicitAdRequest(requestUrlString)
+            if (!isExplicitAd && isCriticalBrowsingRequest(requestUrlString, pageUrlFromHeaders)) {
                 return super.shouldInterceptRequest(view, request)
             }
-            val shouldBlock = adBlocker.shouldBlock(
-                requestUrl = request.url.toString(),
+            val shouldBlock = isExplicitAd || adBlocker.shouldBlock(
+                requestUrl = requestUrlString,
                 pageUrl = pageUrlFromHeaders,
                 isMainFrame = request.isForMainFrame,
                 dynamicHosts = adBlockHosts(),
@@ -239,6 +243,20 @@ class NDMWebViewClient(
             }
         }
         return super.shouldInterceptRequest(view, request)
+    }
+
+    private fun isExplicitAdRequest(requestUrl: String): Boolean {
+        val lower = requestUrl.lowercase(java.util.Locale.US)
+        return "/pagead/" in lower ||
+            "/api/stats/ads" in lower ||
+            "/ptracking" in lower ||
+            "/youtubei/v1/player/ad_break" in lower ||
+            "/get_midroll_info" in lower ||
+            "/pcs/activeview" in lower ||
+            "adservice.google." in lower ||
+            "doubleclick.net" in lower ||
+            "googlesyndication.com" in lower ||
+            "googleadservices.com" in lower
     }
 
     private fun isCriticalBrowsingRequest(
@@ -307,6 +325,13 @@ class NDMWebViewClient(
     override fun onPageFinished(view: WebView, url: String?) {
         super.onPageFinished(view, url)
         injectUniversalGrabber(view)
+        if (isAdBlockEnabled()) {
+            val activeUrl = view.url ?: url.orEmpty()
+            val host = runCatching { Uri.parse(activeUrl).host.orEmpty().lowercase(java.util.Locale.US) }.getOrDefault("")
+            if (isHostOrSubdomain(host, "youtube.com") || isHostOrSubdomain(host, "youtu.be")) {
+                view.evaluateJavascript(YOUTUBE_AD_CLEANER_SCRIPT, null)
+            }
+        }
         browserComponent.onTabPageFinished(
             tabId = (view as? NDMWebView)?.tabId,
             url = view.url ?: url,
@@ -364,6 +389,33 @@ class NDMWebViewClient(
             "utf-8",
             ByteArrayInputStream(ByteArray(0)),
         )
+
+        private const val YOUTUBE_AD_CLEANER_SCRIPT = """
+            (function() {
+              if (window.__ndmYtAdCleaner) return;
+              window.__ndmYtAdCleaner = true;
+              const style = document.createElement('style');
+              style.textContent = [
+                'ytd-display-ad-renderer',
+                'ytd-promoted-sparkles-web-renderer',
+                'ytd-companion-slot-renderer',
+                'ytd-ad-slot-renderer',
+                'ytm-promoted-sparkles-web-renderer',
+                'ytm-companion-slot-renderer',
+                'ytm-promoted-video-renderer',
+                'ad-slot-renderer',
+                '.ytp-ad-overlay-container',
+                '.ytp-ad-message-container',
+                '#player-ads',
+                '.video-ads'
+              ].join(',') + '{display:none!important;}';
+              (document.head || document.documentElement).appendChild(style);
+              setInterval(function() {
+                const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+                if (skip) skip.click();
+              }, 800);
+            })();
+        """
 
         private const val UNIVERSAL_GRABBER_SCRIPT = """
             (function() {
