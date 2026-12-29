@@ -388,7 +388,7 @@ class HttpDownloadJob(
 //            c.incrementAndGet()
             try {
                 val activeCount = getPartDownloaderList()
-                    .count { it.active }
+                    .count { it.active && !it.part.isCompleted }
                 val howMuchCreate = getRequestedPartitionCount() - activeCount
                 if (howMuchCreate > 0) {
                     val mutableInactivePartDownloaderList = getPartDownloaderList()

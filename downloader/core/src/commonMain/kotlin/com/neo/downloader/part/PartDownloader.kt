@@ -176,7 +176,7 @@ abstract class PartDownloader<
             }
 
             e is UnSuccessfulResponseException && e.code in setOf(401, 403, 404, 410) -> {
-                CanRetryResult.NoAndStopDownloadJob
+                if (tries <= 1) CanRetryResult.Yes else CanRetryResult.NoAndStopDownloadJob
             }
 
             else -> {
