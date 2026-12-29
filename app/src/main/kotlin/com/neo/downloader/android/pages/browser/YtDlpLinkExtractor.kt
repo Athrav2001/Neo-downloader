@@ -109,7 +109,13 @@ class YtDlpLinkExtractor(
             }
 
             fun parseResult(rawJson: String): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
-                val info = json.decodeFromString<YtDlpVideoInfo>(rawJson)
+                val rawInfo = json.decodeFromString<YtDlpVideoInfo>(rawJson)
+                val info = if (!rawInfo.formats.isNullOrEmpty() || !rawInfo.url.isNullOrBlank()) {
+                    rawInfo
+                } else {
+                    rawInfo.entries?.firstOrNull { !it.formats.isNullOrEmpty() || !it.url.isNullOrBlank() }
+                        ?: rawInfo
+                }
                 val mapped = mapInfoToCandidates(
                     info = info,
                     pageUrl = pageUrl,
@@ -117,6 +123,17 @@ class YtDlpLinkExtractor(
                     fallbackCookie = cookieHeader,
                 )
                 return info to mapped
+            }
+
+            fun pickUsefulStderr(stderr: String): String {
+                val lines = stderr.lineSequence()
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() && "ffmpeg-location" !in it }
+                    .toList()
+                return (lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) }
+                    ?: lines.lastOrNull())
+                    ?.take(160)
+                    .orEmpty()
             }
 
             // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
@@ -139,7 +156,7 @@ class YtDlpLinkExtractor(
             }
 
             if (rawJson.isEmpty()) {
-                val err = response.err.trim().lineSequence().lastOrNull().orEmpty()
+                val err = pickUsefulStderr(response.err)
                 throw IllegalStateException(
                     err.ifBlank { "No downloadable links found by yt-dlp." }
                 )
@@ -147,12 +164,7 @@ class YtDlpLinkExtractor(
             val (info, mapped) = parsed ?: parseResult(rawJson)
             if (mapped.candidates.isEmpty()) {
                 val formatsCount = info.formats?.size ?: 0
-                val stderrHint = response.err
-                    .lineSequence()
-                    .map { it.trim() }
-                    .lastOrNull { it.isNotEmpty() }
-                    ?.take(140)
-                    .orEmpty()
+                val stderrHint = pickUsefulStderr(response.err)
                 val detail = buildString {
                     append("formats=$formatsCount")
                     if (stderrHint.isNotBlank()) append(" | $stderrHint")
@@ -552,6 +564,7 @@ private data class YtDlpVideoInfo(
     @SerialName("filesize_approx") val fileSizeApproximate: Long? = null,
     @SerialName("http_headers") val httpHeaders: Map<String, String>? = null,
     val formats: List<YtDlpFormat>? = null,
+    val entries: List<YtDlpVideoInfo>? = null,
 )
 
 @Serializable
