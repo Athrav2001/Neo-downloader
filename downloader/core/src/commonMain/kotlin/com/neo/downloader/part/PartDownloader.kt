@@ -9,6 +9,7 @@ import com.neo.downloader.exception.PartTooManyErrorException
 import com.neo.downloader.exception.UnSuccessfulResponseException
 import com.neo.downloader.utils.ExceptionUtils
 import com.neo.downloader.utils.printStackIfNOtUsual
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -104,6 +105,17 @@ abstract class PartDownloader<
                             }
                             break
                         }
+                        // Wait for the current connection worker to release conn/writer cleanly.
+                        val needsNextChunk = withContext(NonCancellable) {
+                            chunkCompletion?.await() == true
+                        }
+                        if (needsNextChunk) {
+                            if (coroutineContext.isActive && !stop) {
+                                continue
+                            } else {
+                                break
+                            }
+                        }
                         //download progress started, but maybe we have errors
                         //wait for a finish/error event...
                         //await for cancel status to be emitted!
@@ -145,9 +157,13 @@ abstract class PartDownloader<
     private var activeConnection: Connection<*>? = null
 
     @Volatile
+    private var chunkCompletion: CompletableDeferred<Boolean>? = null
+
+    @Volatile
     var stop = false
     fun stop() {
         stop = true
+        chunkCompletion?.complete(false)
         runCatching { activeConnection?.close() }
         thread?.interrupt()
         scope?.coroutineContext?.job?.cancel()
@@ -217,12 +233,16 @@ abstract class PartDownloader<
     private suspend fun download() {
         onNewStatus(PartDownloadStatus.Connecting)
         val conn = connectAndVerify()
+        val done = CompletableDeferred<Boolean>()
+        chunkCompletion = done
         activeConnection = conn
         val worker = thread(start = false) {
+            var needsNextChunk = false
             if (stop || Thread.currentThread().isInterrupted) {
                 runCatching { conn.close() }
                 activeConnection = null
                 onCanceled(kotlinx.coroutines.CancellationException())
+                done.complete(false)
                 return@thread
             }
 //            thisLogger().info("going to copy data to destination $conn")
@@ -231,7 +251,7 @@ abstract class PartDownloader<
                     // connection automatically closes the source
                     val connectionStream = it.source
                     getDestWriter().use { writer ->
-                        copyDataSync(connectionStream, writer)
+                        needsNextChunk = copyDataSync(connectionStream, writer)
                     }
                 }
             } catch (e: Exception) {
@@ -239,6 +259,7 @@ abstract class PartDownloader<
             } finally {
                 activeConnection = null
                 thread = null
+                done.complete(needsNextChunk)
             }
         }
         thread = worker
@@ -267,7 +288,7 @@ abstract class PartDownloader<
     }
 
     @HeavyCall
-    private fun copyDataSync(source: Source, destWriter: DestWriter) {
+    private fun copyDataSync(source: Source, destWriter: DestWriter): Boolean {
 //        println("copying range to file --- ${part.current}-${part.to}")
         val buffer = Buffer()
         var totalReadCount = 0L
@@ -276,7 +297,7 @@ abstract class PartDownloader<
         while (true) {
             if (stop || Thread.currentThread().isInterrupted) {
                 onCanceled(kotlinx.coroutines.CancellationException())
-                break
+                return false
             }
             val howMuchICanReadAllowed = howMuchCanRead(bufferSize)
             val homMuchReadFromBuffer = min(bufferSize, howMuchICanReadAllowed)
@@ -299,15 +320,21 @@ abstract class PartDownloader<
                 } else {
                     onCanceled(kotlinx.coroutines.CancellationException("it seems our part was split so we are canceled $part"))
                 }
-                break
+                return false
             }
             val readCount = source.read(buffer, homMuchReadFromBuffer)
 //            require(readCount <= homMuchReadFromBuffer) {
 //                "read count $readCount is bigger than homMuchReadFromBuffer $homMuchReadFromBuffer"
 //            }
             if (readCount == -1L) {
+                if (!part.isBlind && !part.isCompleted && totalReadCount > 0L) {
+                    // Server closed at a sequential chunk boundary (e.g. 10 MiB googlevideo chunk).
+                    // Return true so start() seamlessly fetches the next chunk from part.current.
+                    tries = 0
+                    return true
+                }
                 onFinish()
-                break
+                return false
             }
             destWriter.write(buffer, readCount)
             totalReadCount += readCount
