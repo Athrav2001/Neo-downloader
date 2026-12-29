@@ -5,8 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composition
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.Recomposer
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 fun CoroutineScope.headlessComposeRuntime(
@@ -19,8 +21,12 @@ fun CoroutineScope.headlessComposeRuntime(
     val job = launch(HeadlessDefaultMonotonicFrameClock) {
         try {
             recomposer.runRecomposeAndApplyChanges()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
             e.printStackTrace()
+        } finally {
+            recomposer.cancel()
             composition.dispose()
         }
     }
@@ -37,6 +43,7 @@ private object UnitApplier : AbstractApplier<Unit>(Unit) {
 
 private object HeadlessDefaultMonotonicFrameClock : MonotonicFrameClock {
     override suspend fun <R> withFrameNanos(onFrame: (frameTimeNanos: Long) -> R): R {
+        delay(500L)
         return onFrame(System.nanoTime())
     }
 }

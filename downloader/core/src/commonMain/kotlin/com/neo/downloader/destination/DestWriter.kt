@@ -17,6 +17,7 @@ class DestWriter(
     val writer: FileHandle,
 ) {
 
+    @Volatile
     private var status: Status = Status.NotPrepared
 
 
@@ -42,6 +43,7 @@ class DestWriter(
     @Synchronized
     fun release() {
         sink?.close()
+        sink = null
         status = Status.NotPrepared
 //        println("part #$id stopped to write to $seekPos")
     }

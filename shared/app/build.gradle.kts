@@ -103,12 +103,12 @@ buildConfig {
     buildConfigField(
         "PROJECT_GITHUB_REPO",
         provider {
-            "neo-downloader"
+            "Neo-downloader"
         }
     )
     buildConfigField(
         "PROJECT_SOURCE_CODE",
-        provider { "" }
+        provider { "https://github.com/Athrav2001/Neo-downloader" }
     )
     buildConfigField(
         "DONATE_LINK",
@@ -116,7 +116,7 @@ buildConfig {
     )
     buildConfigField(
         "PROJECT_GITHUB_OWNER",
-        provider { "" }
+        provider { "Athrav2001" }
     )
     buildConfigField(
         "PROJECT_TRANSLATIONS",

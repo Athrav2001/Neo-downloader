@@ -181,7 +181,7 @@ class DownloadInterceptor(
         requests[request.id] = request
         scope.launch {
             delay(REMOVE_REQUESTS_DELAY)
-            requests.remove(request.id)
+            requests.remove(request.id, request)
         }
     }
 
@@ -250,7 +250,7 @@ class DownloadInterceptor(
         recentlyHandledUrls[url] = now
         scope.launch {
             delay(HANDLED_COOLDOWN_MILLIS)
-            recentlyHandledUrls.remove(url)
+            recentlyHandledUrls.remove(url, now)
         }
         return true
     }
@@ -293,12 +293,11 @@ class DownloadInterceptor(
                 val variants = fetchM3u8Variants(request)
                 if (variants.isNotEmpty()) {
                     withContext(Dispatchers.Main) {
-                        val inheritedHeaders = buildVariantHeaders(request)
                         val variantRequests = mutableListOf<NDMWebRequest>()
                         variants.forEach { variant ->
                             val variantRequest = NDMWebRequest(
                                 url = variant.url,
-                                headers = inheritedHeaders,
+                                headers = buildVariantHeaders(request, variant.url),
                                 page = request.page,
                             )
                             variantRequests += variantRequest
@@ -319,30 +318,48 @@ class DownloadInterceptor(
     }
 
     private fun fetchM3u8Variants(request: NDMWebRequest): List<GrabberDetectedItem> {
-        val connection = URL(request.url).openConnection()
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 12_000
-        request.headers.forEach { (k, v) ->
-            connection.setRequestProperty(k, v)
+        if (!isPublicHttpUrl(request.url)) return emptyList()
+        val connection = URL(request.url).openConnection() as? java.net.HttpURLConnection ?: return emptyList()
+        return try {
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 12_000
+            connection.instanceFollowRedirects = true
+            request.headers.forEach { (k, v) ->
+                connection.setRequestProperty(k, v)
+            }
+            if (connection.responseCode !in 200..299) {
+                return emptyList()
+            }
+            val finalUrl = connection.url?.toString() ?: request.url
+            if (!isPublicHttpUrl(finalUrl)) {
+                return emptyList()
+            }
+            val body = readUtf8Bounded(connection.inputStream, MAX_MANIFEST_BYTES) ?: return emptyList()
+            parseMasterAndResolveVariantStats(
+                manifest = body,
+                baseUrl = finalUrl,
+                headers = request.headers,
+            )
+        } finally {
+            connection.disconnect()
         }
-        val body = connection.getInputStream().bufferedReader().use { it.readText() }
-        return parseMasterAndResolveVariantStats(
-            manifest = body,
-            baseUrl = request.url,
-            headers = request.headers,
-        )
     }
 
-    private fun buildVariantHeaders(request: NDMWebRequest): Map<String, String> {
+    private fun buildVariantHeaders(request: NDMWebRequest, targetUrl: String? = null): Map<String, String> {
         val headers = request.headers.toMutableMap()
+        if (targetUrl != null && !isSameOrigin(request.url, targetUrl)) {
+            headers.keys.removeAll { it.equals("Cookie", ignoreCase = true) || it.equals("Authorization", ignoreCase = true) }
+        }
         val referer = request.page ?: request.url
-        headers.putIfAbsent("Referer", referer)
+        if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+            headers["Referer"] = referer
+        }
         val origin = runCatching {
             val u = URL(referer)
             "${u.protocol}://${u.host}" + if (u.port > 0 && u.port != u.defaultPort) ":${u.port}" else ""
         }.getOrNull()
-        if (origin != null) {
-            headers.putIfAbsent("Origin", origin)
+        if (origin != null && headers.keys.none { it.equals("Origin", ignoreCase = true) }) {
+            headers["Origin"] = origin
         }
         return headers.toMap()
     }
@@ -372,6 +389,7 @@ class DownloadInterceptor(
             if (line.startsWith("#")) continue
             if (pendingQuality != null) {
                 val resolvedUrl = runCatching { URL(URL(baseUrl), line).toString() }.getOrNull() ?: continue
+                if (!HttpUrlUtils.isValidUrl(resolvedUrl)) continue
                 variants += VariantCandidate(
                     url = resolvedUrl,
                     quality = pendingQuality,
@@ -385,9 +403,14 @@ class DownloadInterceptor(
 
         val bestByQuality = linkedMapOf<String, Pair<Int, GrabberDetectedItem>>()
         for (variant in variants) {
+            val variantHeaders = if (isSameOrigin(baseUrl, variant.url)) {
+                headers
+            } else {
+                headers.filterKeys { !it.equals("Cookie", ignoreCase = true) && !it.equals("Authorization", ignoreCase = true) }
+            }
             val stats = fetchVariantStats(
                 variantUrl = variant.url,
-                headers = headers,
+                headers = variantHeaders,
             )
             val sizeBytes = stats.byteRangeSize ?: estimateBytesFromBandwidthAndDuration(
                 bandwidthBitsPerSecond = variant.bandwidth,
@@ -421,16 +444,27 @@ class DownloadInterceptor(
         requests
             .asSequence()
             .filterNot { isStreamUrl(it.url) }
+            .filter { isPublicHttpUrl(it.url) }
             .take(8)
             .forEach { request ->
                 scope.launch {
                     val sizeBytes = withContext(Dispatchers.IO) {
                         runCatching {
-                            val connection = URL(request.url).openConnection()
-                            connection.connectTimeout = 4_000
-                            connection.readTimeout = 6_000
-                            request.headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
-                            connection.getHeaderFieldLong("Content-Length", -1L).takeIf { it > 0L }
+                            val connection = URL(request.url).openConnection() as? java.net.HttpURLConnection
+                                ?: return@runCatching null
+                            try {
+                                connection.requestMethod = "HEAD"
+                                connection.connectTimeout = 4_000
+                                connection.readTimeout = 6_000
+                                request.headers.forEach { (k, v) -> connection.setRequestProperty(k, v) }
+                                if (connection.responseCode in 200..299) {
+                                    connection.getHeaderFieldLong("Content-Length", -1L).takeIf { it > 0L }
+                                } else {
+                                    null
+                                }
+                            } finally {
+                                connection.disconnect()
+                            }
                         }.getOrNull()
                     }
                     if (sizeBytes != null) {
@@ -448,18 +482,79 @@ class DownloadInterceptor(
         variantUrl: String,
         headers: Map<String, String>,
     ): VariantStats {
+        if (!isPublicHttpUrl(variantUrl)) {
+            return VariantStats(partsCount = null, durationSeconds = null, byteRangeSize = null)
+        }
         return runCatching {
-            val connection = URL(variantUrl).openConnection()
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 12_000
-            headers.forEach { (k, v) ->
-                connection.setRequestProperty(k, v)
+            val connection = URL(variantUrl).openConnection() as? java.net.HttpURLConnection
+                ?: return@runCatching VariantStats(partsCount = null, durationSeconds = null, byteRangeSize = null)
+            try {
+                connection.connectTimeout = 8_000
+                connection.readTimeout = 12_000
+                headers.forEach { (k, v) ->
+                    connection.setRequestProperty(k, v)
+                }
+                if (connection.responseCode !in 200..299) {
+                    return@runCatching VariantStats(partsCount = null, durationSeconds = null, byteRangeSize = null)
+                }
+                val body = readUtf8Bounded(connection.inputStream, MAX_MANIFEST_BYTES)
+                    ?: return@runCatching VariantStats(partsCount = null, durationSeconds = null, byteRangeSize = null)
+                parseVariantPlaylistStats(body)
+            } finally {
+                connection.disconnect()
             }
-            val body = connection.getInputStream().bufferedReader().use { it.readText() }
-            parseVariantPlaylistStats(body)
         }.getOrElse {
             VariantStats(partsCount = null, durationSeconds = null, byteRangeSize = null)
         }
+    }
+
+    private fun readUtf8Bounded(input: java.io.InputStream, maxBytes: Int): String? {
+        input.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buffer, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+    }
+
+    private fun isSameOrigin(urlA: String, urlB: String): Boolean {
+        return runCatching {
+            val a = URL(urlA)
+            val b = URL(urlB)
+            val portA = if (a.port > 0) a.port else a.defaultPort
+            val portB = if (b.port > 0) b.port else b.defaultPort
+            a.protocol.equals(b.protocol, ignoreCase = true) &&
+                a.host.equals(b.host, ignoreCase = true) &&
+                portA == portB
+        }.getOrDefault(false)
+    }
+
+    private fun isPublicHttpUrl(url: String): Boolean {
+        if (!HttpUrlUtils.isValidUrl(url)) return false
+        return runCatching {
+            val parsed = URL(url)
+            val scheme = parsed.protocol.lowercase(Locale.US)
+            if (scheme != "http" && scheme != "https") return@runCatching false
+            val host = parsed.host.orEmpty().lowercase(Locale.US)
+            if (host.isBlank() || host == "localhost" || host.endsWith(".localhost")) {
+                return@runCatching false
+            }
+            val addresses = java.net.InetAddress.getAllByName(host)
+            addresses.all { addr ->
+                !addr.isAnyLocalAddress &&
+                    !addr.isLoopbackAddress &&
+                    !addr.isLinkLocalAddress &&
+                    !addr.isSiteLocalAddress &&
+                    !addr.isMulticastAddress
+            }
+        }.getOrDefault(false)
     }
 
     private fun parseVariantPlaylistStats(manifest: String): VariantStats {
@@ -677,6 +772,7 @@ class DownloadInterceptor(
     }
 
     companion object {
+        private const val MAX_MANIFEST_BYTES = 2 * 1024 * 1024
         private const val REMOVE_REQUESTS_DELAY = 20_000L
         private const val HANDLED_COOLDOWN_MILLIS = 12_000L
         private val QUALITY_REGEX = Regex("""(?i)(144p|240p|360p|480p|720p|1080p|1440p|2160p|4k)""")

@@ -50,8 +50,7 @@ abstract class ConfigBaseSettingsByMapConfig<T>(
 
     override suspend fun saveData(data: T) {
         dataStore.updateData {
-            val newData = lens.set(MapConfig(), data)
-            newData
+            lens.set(it, data)
         }
     }
 

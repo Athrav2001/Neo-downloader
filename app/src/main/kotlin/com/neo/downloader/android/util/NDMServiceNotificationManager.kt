@@ -77,7 +77,7 @@ class NDMServiceNotificationManager(
             IntentFilter().apply {
                 this.addAction(AndroidConstants.Intents.NOTIFICATION_DELETED)
             },
-            ContextCompat.RECEIVER_EXPORTED,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
     }
 
@@ -119,12 +119,20 @@ class NDMServiceNotificationManager(
     }
 
     fun stopUpdatingNotifications() {
-        notificationUpdateJob?.cancel()
-        notificationUpdateJob = null
+        synchronized(this) {
+            notificationUpdateJob?.cancel()
+            notificationUpdateJob = null
+        }
     }
 
     private fun getNotificationIdForDownloadItem(downloadId: Long): Int {
-        return AndroidConstants.SERVICE_NOTIFICATION_ID + 1 + downloadId.hashCode()
+        val positiveHash = downloadId.hashCode() and 0x3FFFFFFF
+        val id = DOWNLOAD_NOTIFICATION_ID_BASE + positiveHash
+        return if (id == AndroidConstants.SERVICE_NOTIFICATION_ID || id == 555) id + 1 else id
+    }
+
+    private fun getRequestCode(downloadId: Long, actionSlot: Int): Int {
+        return ((downloadId.hashCode() and 0x0FFFFFFF) shl 2) or (actionSlot and 0x3)
     }
 
     private fun dismissDownloadNotification(downloadId: Long) {
@@ -174,7 +182,7 @@ class NDMServiceNotificationManager(
                 PendingIntent.getBroadcast(
                     context,
                     AndroidConstants.SERVICE_NOTIFICATION_ID,
-                    Intent(AndroidConstants.Intents.NOTIFICATION_DELETED),
+                    Intent(AndroidConstants.Intents.NOTIFICATION_DELETED).setPackage(context.packageName),
                     flagOfPendingIntent,
                 )
             )
@@ -183,16 +191,16 @@ class NDMServiceNotificationManager(
         .addAction(
             0, exit, PendingIntent.getBroadcast(
                 context,
-                AndroidConstants.SERVICE_NOTIFICATION_ID,
-                Intent(AndroidConstants.Intents.EXIT_ACTION),
+                AndroidConstants.SERVICE_NOTIFICATION_ID + 1,
+                Intent(AndroidConstants.Intents.EXIT_ACTION).setPackage(context.packageName),
                 flagOfPendingIntent,
             )
         )
         .addAction(
             0, stopAll, PendingIntent.getBroadcast(
                 context,
-                AndroidConstants.SERVICE_NOTIFICATION_ID,
-                Intent(AndroidConstants.Intents.STOP_ALL_ACTION),
+                AndroidConstants.SERVICE_NOTIFICATION_ID + 2,
+                Intent(AndroidConstants.Intents.STOP_ALL_ACTION).setPackage(context.packageName),
                 flagOfPendingIntent,
             )
         )
@@ -219,7 +227,7 @@ class NDMServiceNotificationManager(
 
         val openMainActivityIntent = PendingIntent.getActivity(
             context,
-            AndroidConstants.SERVICE_NOTIFICATION_ID,
+            getRequestCode(downloadItemState.id, 0),
             SingleDownloadPageActivity.createIntent(
                 context, downloadItemState.id, true
             ),
@@ -246,13 +254,15 @@ class NDMServiceNotificationManager(
                         Res.string.pause.asStringSource().getString(),
                         PendingIntent.getBroadcast(
                             context,
-                            AndroidConstants.SERVICE_NOTIFICATION_ID,
-                            Intent(AndroidConstants.Intents.STOP_ACTION).apply {
-                                putExtra(
-                                    AndroidConstants.Intents.TOGGLE_DOWNLOAD_ACTION_DOWNLOAD_ID,
-                                    downloadItemState.id
-                                )
-                            },
+                            getRequestCode(downloadItemState.id, 1),
+                            Intent(AndroidConstants.Intents.STOP_ACTION)
+                                .setPackage(context.packageName)
+                                .apply {
+                                    putExtra(
+                                        AndroidConstants.Intents.TOGGLE_DOWNLOAD_ACTION_DOWNLOAD_ID,
+                                        downloadItemState.id
+                                    )
+                                },
                             flagOfPendingIntent,
                         )
                     )
@@ -262,13 +272,15 @@ class NDMServiceNotificationManager(
                         Res.string.resume.asStringSource().getString(),
                         PendingIntent.getBroadcast(
                             context,
-                            AndroidConstants.SERVICE_NOTIFICATION_ID,
-                            Intent(AndroidConstants.Intents.RESUME_ACTION).apply {
-                                putExtra(
-                                    AndroidConstants.Intents.TOGGLE_DOWNLOAD_ACTION_DOWNLOAD_ID,
-                                    downloadItemState.id
-                                )
-                            },
+                            getRequestCode(downloadItemState.id, 2),
+                            Intent(AndroidConstants.Intents.RESUME_ACTION)
+                                .setPackage(context.packageName)
+                                .apply {
+                                    putExtra(
+                                        AndroidConstants.Intents.TOGGLE_DOWNLOAD_ACTION_DOWNLOAD_ID,
+                                        downloadItemState.id
+                                    )
+                                },
                             flagOfPendingIntent,
                         )
                     )
@@ -352,6 +364,7 @@ class NDMServiceNotificationManager(
 
     companion object {
         private const val DOWNLOAD_GROUP_NAME = "Downloads"
+        private const val DOWNLOAD_NOTIFICATION_ID_BASE = 10_000
     }
 }
 

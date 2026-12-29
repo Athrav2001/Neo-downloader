@@ -50,6 +50,12 @@ abstract class DownloadDestination(
     abstract suspend fun isDownloadedPartsIsValid(): Boolean
     abstract fun flush()
 
+    open fun onPartCompleted(part: DownloadPart) {
+        synchronized(this) {
+            fileParts.removeAll { it.id == part.getID() }
+        }
+    }
+
     open fun onPartCancelled(part: DownloadPart) {
         synchronized(this) {
             val cleanAny = fileParts.removeAll {

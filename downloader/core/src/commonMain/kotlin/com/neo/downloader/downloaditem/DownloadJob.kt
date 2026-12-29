@@ -50,16 +50,25 @@ abstract class DownloadJob(
         }
     }
 
+    private val finishing = java.util.concurrent.atomic.AtomicBoolean(false)
+
     protected fun startAutoSaver() {
         activeDownloadScope?.launch(Dispatchers.IO) {
             while (true) {
-                saveState()
+                try {
+                    saveState()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
                 delay(1000)
             }
         }
     }
 
     protected fun onDownloadResuming() {
+        finishing.set(false)
         _status.update {
             DownloadJobStatus.Resuming
         }
@@ -72,6 +81,7 @@ abstract class DownloadJob(
     }
 
     protected suspend fun onDownloadCanceled(throwable: Throwable) {
+        finishing.set(false)
         _status.update { DownloadJobStatus.Canceled(throwable) }
         if (ExceptionUtils.isNormalCancellation(throwable)) {
             downloadItem.status = DownloadStatus.Paused
@@ -84,12 +94,14 @@ abstract class DownloadJob(
     }
 
     protected fun onDownloadFinished() {
-        scope.launch {
+        if (!finishing.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
             try {
                 getDestination().onAllPartsCompleted {
                     _status.value = DownloadJobStatus.PreparingFile(it)
                 }
             } catch (e: Exception) {
+                finishing.set(false)
                 pause(e)
                 return@launch
             }

@@ -73,60 +73,63 @@ abstract class PartDownloader<
             tries = 0
             lastCriticalException = null
             lastException = null
-            val result = runCatching {
-                while (coroutineContext.isActive || !stop) {
-                    if (tries > 0) {
-                        delay(RetryDelay)
+            val result = try {
+                runCatching {
+                    while (coroutineContext.isActive && !stop) {
+                        if (tries > 0) {
+                            delay(RetryDelay)
 //                        println("#${part.from}retrying $tries")
-                    }
-                    if (haveToManyErrors()) {
-//                        println("tell them we have error!")
-                        iCantRetryAnymore(
-                            PartTooManyErrorException(
-                                part,
-                                lastException
-                                    ?: Exception("BUG : if you see me please report it to the developer! when we encounter error so it have to be a least one last exception"),
-                            )
-                        )
-                    }
-                    try {
-                        download()
-                    } catch (e: Exception) {
-                        tries++
-                        onCanceled(e)
-                        when (canRetry(e)) {
-                            CanRetryResult.Yes -> continue
-                            CanRetryResult.No -> {}
-                            CanRetryResult.NoAndStopDownloadJob -> iCantRetryAnymore(e)
                         }
-                        break
-                    }
-                    //download progress started, but maybe we have errors
-                    //wait for a finish/error event...
-                    //await for cancel status to be emitted!
-                    val status = withContext(NonCancellable) {
-                        awaitFinishOrError()
-                    }
-                    when (status) {
-                        is PartDownloadStatus.Canceled -> {
+                        if (haveToManyErrors()) {
+//                        println("tell them we have error!")
+                            iCantRetryAnymore(
+                                PartTooManyErrorException(
+                                    part,
+                                    lastException
+                                        ?: Exception("BUG : if you see me please report it to the developer! when we encounter error so it have to be a least one last exception"),
+                                )
+                            )
+                            break
+                        }
+                        try {
+                            download()
+                        } catch (e: Exception) {
                             tries++
-                            when (canRetry(status.e)) {
+                            onCanceled(e)
+                            when (canRetry(e)) {
                                 CanRetryResult.Yes -> continue
                                 CanRetryResult.No -> {}
-                                CanRetryResult.NoAndStopDownloadJob -> iCantRetryAnymore(status.e)
+                                CanRetryResult.NoAndStopDownloadJob -> iCantRetryAnymore(e)
                             }
                             break
                         }
+                        //download progress started, but maybe we have errors
+                        //wait for a finish/error event...
+                        //await for cancel status to be emitted!
+                        val status = withContext(NonCancellable) {
+                            awaitFinishOrError()
+                        }
+                        when (status) {
+                            is PartDownloadStatus.Canceled -> {
+                                tries++
+                                when (canRetry(status.e)) {
+                                    CanRetryResult.Yes -> continue
+                                    CanRetryResult.No -> {}
+                                    CanRetryResult.NoAndStopDownloadJob -> iCantRetryAnymore(status.e)
+                                }
+                                break
+                            }
 
-                        PartDownloadStatus.Completed -> break
-                        else -> throw ShouldNotHappened("should not happened!")
+                            PartDownloadStatus.Completed -> break
+                            else -> throw ShouldNotHappened("should not happened!")
+                        }
                     }
                 }
-            }
-
-            active = false
-            if (!part.isCompleted) {
-                part.statusFlow.value = PartDownloadStatus.IDLE
+            } finally {
+                active = false
+                if (!part.isCompleted) {
+                    part.statusFlow.value = PartDownloadStatus.IDLE
+                }
             }
 
             result.onFailure {
@@ -138,9 +141,13 @@ abstract class PartDownloader<
     }
 
     @Volatile
+    private var activeConnection: Connection<*>? = null
+
+    @Volatile
     var stop = false
     fun stop() {
         stop = true
+        runCatching { activeConnection?.close() }
         thread?.interrupt()
         scope?.coroutineContext?.job?.cancel()
     }
@@ -205,9 +212,11 @@ abstract class PartDownloader<
     private suspend fun download() {
         onNewStatus(PartDownloadStatus.Connecting)
         val conn = connectAndVerify()
-        thread = thread {
+        activeConnection = conn
+        val worker = thread(start = false) {
             if (stop || Thread.currentThread().isInterrupted) {
-                conn.close()
+                runCatching { conn.close() }
+                activeConnection = null
                 onCanceled(kotlinx.coroutines.CancellationException())
                 return@thread
             }
@@ -223,9 +232,12 @@ abstract class PartDownloader<
             } catch (e: Exception) {
                 onCanceled(e)
             } finally {
+                activeConnection = null
                 thread = null
             }
         }
+        thread = worker
+        worker.start()
     }
 
     protected open fun onCanceled(e: Throwable) {

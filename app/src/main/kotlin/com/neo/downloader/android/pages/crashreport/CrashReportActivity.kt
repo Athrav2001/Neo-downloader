@@ -6,6 +6,8 @@ import android.os.Bundle
 import com.neo.downloader.android.util.activity.NDMActivity
 
 class CrashReportActivity : NDMActivity() {
+    override val shouldBootDownloadSystem: Boolean = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val throwableData = getExceptionData(intent)

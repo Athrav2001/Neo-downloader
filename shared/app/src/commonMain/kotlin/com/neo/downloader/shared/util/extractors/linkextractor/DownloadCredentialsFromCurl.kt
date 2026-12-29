@@ -13,8 +13,9 @@ object DownloadCredentialsFromCurl : DownloadCredentialExtractor<String> {
             val url = urlMatch?.groupValues?.get(1) ?: ""
             val headers = headerMatches.mapNotNull { match ->
                 val header = match.groupValues[1]
-                val (key, value) = header.split(":", limit = 2)
-                key.trim() to value.trim()
+                val parts = header.split(":", limit = 2)
+                if (parts.size != 2) return@mapNotNull null
+                parts[0].trim() to parts[1].trim()
             }.toMap()
             val usernamePasswordRegex = """(?:-u|--user)\s+([^:]+):(.*)""".toRegex()
             val usernamePasswordMatch = usernamePasswordRegex.find(command)
@@ -29,18 +30,23 @@ object DownloadCredentialsFromCurl : DownloadCredentialExtractor<String> {
         }
     }
 
+    private fun shellSingleQuote(value: String): String {
+        return "'${value.replace("'", "'\"'\"'")}'"
+    }
+
     fun generateCurlCommands(credentialsList: List<HttpDownloadCredentials>): List<String> {
         return credentialsList.map { credentials ->
-            val curlCommand = StringBuilder("curl \"${credentials.link}\"")
+            val curlCommand = StringBuilder("curl ${shellSingleQuote(credentials.link)}")
             credentials.headers?.forEach { (headerName, headerValue) ->
-                curlCommand.append(" -H \"${headerName}: ${headerValue}\"")
+                curlCommand.append(" -H ${shellSingleQuote("$headerName: $headerValue")}")
             }
             if (credentials.username != null) {
-                if (credentials.password != null) {
-                    curlCommand.append(" -u \"${credentials.username}:${credentials.password}\"")
+                val userSpec = if (credentials.password != null) {
+                    "${credentials.username}:${credentials.password}"
                 } else {
-                    curlCommand.append(" -u \"${credentials.username}\"")
+                    credentials.username
                 }
+                curlCommand.append(" -u ${shellSingleQuote(userSpec)}")
             }
             curlCommand.toString()
         }

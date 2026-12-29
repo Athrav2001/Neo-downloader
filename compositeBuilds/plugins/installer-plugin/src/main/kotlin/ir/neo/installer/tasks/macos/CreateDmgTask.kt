@@ -76,7 +76,8 @@ abstract class CreateDmgTask : DefaultTask() {
                     .redirectErrorStream(true)
                     .start()
                 val path = process.inputStream.bufferedReader().readText().trim()
-                if (path.isBlank()) {
+                val exitCode = process.waitFor()
+                if (exitCode != 0 || path.isBlank()) {
                     throw GradleException("create-dmg not found in PATH. Please install it or check your PATH.")
                 }
                 File(path)
@@ -84,58 +85,47 @@ abstract class CreateDmgTask : DefaultTask() {
         )
     }
 
-    private fun createDmgContext(): Map<String, Any> {
-        val outputFileNameWithExt = outputFileName.get() + ".dmg"
-        return mapOf(
-            "input_dir" to inputDir.get().asFile.absolutePath.asQuoted(),
-            "output_file" to destFolder.file(outputFileNameWithExt)
-                .get().asFile.absolutePath.asQuoted(),
-            "background_image" to backgroundImage.get().absolutePath.asQuoted(),
-            "volume_icon" to volumeIcon.get().absolutePath.asQuoted(),
-            "icon_file" to appFileName.get().asQuoted(),
-            "app_name" to appName.get().asQuoted(),
-            "icon_size" to iconSize.get(),
-            "window_width" to windowWidth.get(),
-            "window_height" to windowHeight.get(),
-            "icons_y" to iconsY.get(),
-            "app_offset_x" to appOffsetX.get(),
-            "folder_offset_x" to folderOffsetX.get(),
-            "window_x" to windowX.get(),
-            "window_y" to windowY.get(),
-            "license_file" to licenseFile.get().absolutePath
-        )
+    private fun resolveUserId(): String {
+        val process = ProcessBuilder("id", "-u")
+            .redirectErrorStream(true)
+            .start()
+        val uid = process.inputStream.bufferedReader().readText().trim()
+        val exitCode = process.waitFor()
+        if (exitCode != 0 || uid.isBlank()) {
+            throw GradleException("Failed to determine current user id via 'id -u'.")
+        }
+        return uid
     }
-
-    private fun String.asQuoted() = "\"${this}\""
 
     @TaskAction
     fun run() {
         val executable = dmgExecutable.get()
-        val context = createDmgContext()
+        val outputFileNameWithExt = outputFileName.get() + ".dmg"
+        val uid = resolveUserId()
 
         // Use launchctl to run in the user's GUI session.
         // This is required because create-dmg uses AppleScript to manipulate Finder,
         // which only works inside an active user session with GUI access.
-        val fullCommand = buildString {
-            append("launchctl asuser $(id -u) ")
-            append("${executable.absolutePath.asQuoted()} ")
-            append("--volname ${context["app_name"]} ")
-            append("--background ${context["background_image"]} ")
-            append("--window-size ${context["window_width"]} ${context["window_height"]} ")
-            append("--icon-size ${context["icon_size"]} ")
-            append("--icon ${context["icon_file"]} ${context["app_offset_x"]} ${context["icons_y"]} ")
-            append("--app-drop-link ${context["folder_offset_x"]} ${context["icons_y"]} ")
-            append("--eula ${context["license_file"]} ")
-            append("--volicon ${context["volume_icon"]} ")
-            append("--window-pos ${context["window_x"]} ${context["window_y"]} ")
-            append("${context["output_file"]} ")
-            append("${context["input_dir"]}")
-        }
+        val command = listOf(
+            "launchctl", "asuser", uid,
+            executable.absolutePath,
+            "--volname", appName.get(),
+            "--background", backgroundImage.get().absolutePath,
+            "--window-size", windowWidth.get().toString(), windowHeight.get().toString(),
+            "--icon-size", iconSize.get().toString(),
+            "--icon", appFileName.get(), appOffsetX.get().toString(), iconsY.get().toString(),
+            "--app-drop-link", folderOffsetX.get().toString(), iconsY.get().toString(),
+            "--eula", licenseFile.get().absolutePath,
+            "--volicon", volumeIcon.get().absolutePath,
+            "--window-pos", windowX.get().toString(), windowY.get().toString(),
+            destFolder.file(outputFileNameWithExt).get().asFile.absolutePath,
+            inputDir.get().asFile.absolutePath,
+        )
 
-        logger.debug("Creating DMG with shell command: {}", fullCommand)
+        logger.debug("Creating DMG with command: {}", command)
 
         execOps.exec {
-            commandLine("sh", "-c", fullCommand)
+            commandLine(command)
             isIgnoreExitValue = false
         }
     }

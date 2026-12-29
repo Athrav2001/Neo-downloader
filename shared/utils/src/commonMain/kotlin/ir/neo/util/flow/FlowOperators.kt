@@ -150,14 +150,13 @@ fun <T> Flow<T>.rateLimit(limit: Long, per: Long) = flow<T> {
     }
 }
 
-fun <T> interval(time: Long, initialValue: T, newValue: (T) -> T): Flow<T> {
+fun <T> interval(time: Long, initialValue: T, newValue: (T) -> T): Flow<T> = flow {
     var value = initialValue
-    return interval(time)
-        .map {
-            value.apply {
-                value = newValue(this)
-            }
-        }
+    interval(time).collect {
+        val current = value
+        value = newValue(current)
+        emit(current)
+    }
 }
 
 fun interval(time: Long, timeOut: Long = time) = flow {
@@ -208,17 +207,17 @@ fun <T> Flow<T>.takeFirstEmitInEvery(millis: Long) = flow<T> {
 }
 
 fun <T> Flow<T>.chunked(count: Int): Flow<List<T>> = flow {
+    require(count > 0) { "count must be > 0, was $count" }
     val list = mutableListOf<T>()
     collect {
+        list.add(it)
         if (list.size == count) {
             emit(list.toList())
             list.clear()
-        } else {
-            list.add(it)
         }
     }
     if (list.isNotEmpty()) {
-        emit(list)
+        emit(list.toList())
     }
 }
 

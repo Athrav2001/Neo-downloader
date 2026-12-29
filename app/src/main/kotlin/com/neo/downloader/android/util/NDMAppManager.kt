@@ -295,7 +295,7 @@ class NDMAppManager(
                 addAction(AndroidConstants.Intents.STOP_ALL_ACTION)
                 addAction(AndroidConstants.Intents.EXIT_ACTION)
             },
-            ContextCompat.RECEIVER_EXPORTED,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         return {
             for (receiver in listOf(receiver)) {
@@ -307,8 +307,16 @@ class NDMAppManager(
     suspend fun startOurService() {
         awaitDownloadEngineBoot()
         val intent = Intent(context, DownloadSystemService::class.java)
-        withContext(Dispatchers.Main) {
-            ContextCompat.startForegroundService(context, intent)
+        val started = withContext(Dispatchers.Main) {
+            runCatching {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.onFailure {
+                Log.e("NDMAppManager", "Failed to start DownloadSystemService", it)
+            }.getOrDefault(false)
+        }
+        if (!started) {
+            return
         }
         DownloadSystemService.awaitStart()
         autoStopService()

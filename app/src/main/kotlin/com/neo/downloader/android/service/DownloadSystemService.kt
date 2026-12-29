@@ -16,6 +16,7 @@ import org.koin.core.component.inject
 class DownloadSystemService : Service(), KoinComponent {
     val ndmServiceNotificationManager: NDMServiceNotificationManager by inject()
     override fun onCreate() {
+        super.onCreate()
         _isServiceRunningFlow.value = true
         AndroidUi.boot()
         ndmServiceNotificationManager.initNotificationChannel()
@@ -23,9 +24,16 @@ class DownloadSystemService : Service(), KoinComponent {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i("DownloadSystemService", "onStartCommand: at the beginning")
-        startForeground(
+        val foregroundType = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        ServiceCompat.startForeground(
+            this,
             AndroidConstants.SERVICE_NOTIFICATION_ID,
-            ndmServiceNotificationManager.createMainNotification()
+            ndmServiceNotificationManager.createMainNotification(),
+            foregroundType,
         )
         ndmServiceNotificationManager.startUpdatingNotifications()
         Log.i("DownloadSystemService", "onStartCommand: service goes to foreground")

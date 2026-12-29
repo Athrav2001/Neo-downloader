@@ -10,18 +10,26 @@ object AndroidIntentUtils {
         val intent = Intent(Intent.ACTION_SEND)
         intent.type = "text/plain"
         intent.putExtra(Intent.EXTRA_TEXT, text)
-        context.startActivity(Intent.createChooser(intent, "Share Via"))
+        val chooser = Intent.createChooser(intent, "Share Via").apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching { context.startActivity(chooser) }
     }
     fun shareFiles(context: Context, files: List<File>) {
         if (files.isEmpty()) return
 
-        val uris = files.map { file ->
-            FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.provider",
-                file
-            )
+        val uris = files.mapNotNull { file ->
+            runCatching {
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.provider",
+                    file
+                )
+            }.getOrNull()
         }
+        if (uris.isEmpty()) return
 
         val intent = if (uris.size == 1) {
             Intent(Intent.ACTION_SEND).apply {
@@ -36,7 +44,12 @@ object AndroidIntentUtils {
         }
 
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(intent, "Share via"))
+        val chooser = Intent.createChooser(intent, "Share via").apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        runCatching { context.startActivity(chooser) }
     }
 
 }

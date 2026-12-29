@@ -33,11 +33,16 @@ class AdBlockFiltersManager(
     val autoUpdateEnabledFlow = appSettingsStorage.adBlockAutoUpdateEnabled
     val lastUpdatedAtFlow = appSettingsStorage.adBlockLastUpdatedAt
 
+    private val initialized = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun initialize() {
-        ensureSourcesBootstrapped()
-        loadHostsFromDisk()
-        if (appSettingsStorage.adBlockAutoUpdateEnabled.value && shouldUpdate()) {
-            forceUpdateInBackground()
+        if (!initialized.compareAndSet(false, true)) return
+        appScope.launch(Dispatchers.IO) {
+            ensureSourcesBootstrapped()
+            loadHostsFromDisk()
+            if (appSettingsStorage.adBlockAutoUpdateEnabled.value && shouldUpdate()) {
+                forceUpdateInBackground()
+            }
         }
     }
 
@@ -90,17 +95,19 @@ class AdBlockFiltersManager(
     }
 
     fun forceUpdateInBackground(onCompleted: ((Result<Int>) -> Unit)? = null) {
-        if (_isUpdating.value) return
+        if (!_isUpdating.compareAndSet(false, true)) return
         appScope.launch(Dispatchers.IO) {
-            _isUpdating.value = true
-            val result = runCatching {
-                val hosts = buildHostsFromEnabledSources()
-                persistHosts(hosts)
-                _hostsFlow.value = hosts
-                appSettingsStorage.adBlockLastUpdatedAt.value = System.currentTimeMillis()
-                hosts.size
+            val result = try {
+                runCatching {
+                    val hosts = buildHostsFromEnabledSources()
+                    persistHosts(hosts)
+                    _hostsFlow.value = hosts
+                    appSettingsStorage.adBlockLastUpdatedAt.value = System.currentTimeMillis()
+                    hosts.size
+                }
+            } finally {
+                _isUpdating.value = false
             }
-            _isUpdating.value = false
             onCompleted?.let { callback ->
                 launch(Dispatchers.Main) {
                     callback(result)
@@ -132,14 +139,7 @@ class AdBlockFiltersManager(
     private fun ensureSourcesBootstrapped() {
         val current = sourceStorage.sourcesFlow.value
         val defaults = defaultAdBlockSources()
-        val defaultIds = defaults.map { it.id }.toSet()
         if (current.isEmpty()) {
-            sourceStorage.sourcesFlow.value = defaults
-            return
-        }
-        val hasUnsupported = current.any { it.id !in defaultIds }
-        val missingRequired = defaults.any { required -> current.none { it.id == required.id } }
-        if (hasUnsupported || missingRequired) {
             sourceStorage.sourcesFlow.value = defaults
             return
         }
@@ -175,31 +175,23 @@ class AdBlockFiltersManager(
         val hosts = linkedSetOf<String>()
         val currentSources = sourceStorage.sourcesFlow.value
         val updatedSources = mutableListOf<AdBlockFilterSource>()
-        val removedSourceIds = mutableSetOf<String>()
         currentSources
             .filter { it.enabled }
             .forEach { source ->
-                val (sourceHosts, updatedSource, shouldRemove) = loadOrUpdateHosts(source)
-                if (shouldRemove) {
-                    removedSourceIds.add(source.id)
-                    sourceCacheFile(source.id).delete()
-                    return@forEach
-                }
+                val (sourceHosts, updatedSource) = loadOrUpdateHosts(source)
                 updatedSources.add(updatedSource)
-                sourceHosts.forEach { host ->
-                    hosts.add(host)
-                }
+                hosts.addAll(sourceHosts)
             }
-        if (updatedSources.isNotEmpty() || removedSourceIds.isNotEmpty()) {
+        if (updatedSources.isNotEmpty()) {
             val updatesById = updatedSources.associateBy { it.id }
             sourceStorage.sourcesFlow.value = currentSources.map { original ->
                 updatesById[original.id] ?: original
-            }.filterNot { it.id in removedSourceIds }
+            }
         }
         return hosts
     }
 
-    private fun loadOrUpdateHosts(source: AdBlockFilterSource): Triple<Set<String>, AdBlockFilterSource, Boolean> {
+    private fun loadOrUpdateHosts(source: AdBlockFilterSource): Pair<Set<String>, AdBlockFilterSource> {
         val cacheFile = sourceCacheFile(source.id)
         val currentMeta = fetchRemoteMetadata(source.url)
         val remoteEtag = currentMeta?.first?.takeIf { it.isNotBlank() }
@@ -213,24 +205,26 @@ class AdBlockFiltersManager(
             (remoteLastModified != null && source.lastModified != null)
         val unchanged = hasCache && hasComparableMetadata && (etagMatches || lastModifiedMatches)
 
+        fun readCache(): Set<String> = readLinesSafely(cacheFile)
+            .orEmpty()
+            .asSequence()
+            .map { it.trim().lowercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
         if (unchanged) {
-            val fromCache = readLinesSafely(cacheFile)
-                .orEmpty()
-                .asSequence()
-                .map { it.trim().lowercase(Locale.US) }
-                .filter { it.isNotEmpty() }
-                .toSet()
-            return Triple(fromCache, source, false)
+            return readCache() to source
         }
 
-        val bytes = runCatching { URL(source.url).openStream().use { it.readBytes() } }
-            .getOrNull()
+        val bytes = fetchRemoteBytes(source.url, MAX_DOWNLOAD_BYTES)
         if (bytes == null) {
-            return Triple(emptySet(), source, true)
+            // Preserve existing cache and source on transient network error
+            return (if (hasCache) readCache() else emptySet()) to source
         }
-        val parsed = parseBytesToHosts(bytes)
+        val parsed = runCatching { parseBytesToHosts(bytes) }.getOrDefault(emptySet())
         if (parsed.isEmpty()) {
-            return Triple(emptySet(), source, true)
+            // Preserve existing cache and source on empty/unsupported parse
+            return (if (hasCache) readCache() else emptySet()) to source
         }
         writeTextSafely(cacheFile, parsed.joinToString("\n"))
         val updated = source.copy(
@@ -239,7 +233,41 @@ class AdBlockFiltersManager(
             downloadedBytes = bytes.size.toLong(),
             lastUpdatedAt = System.currentTimeMillis(),
         )
-        return Triple(parsed, updated, false)
+        return parsed to updated
+    }
+
+    private fun fetchRemoteBytes(url: String, maxBytes: Int): ByteArray? {
+        return runCatching {
+            val parsed = URI(url)
+            val scheme = parsed.scheme?.lowercase(Locale.US)
+            if (scheme != "http" && scheme != "https") return@runCatching null
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 12_000
+                conn.readTimeout = 20_000
+                if (conn.responseCode !in 200..299) return@runCatching null
+                readBytesBounded(conn.inputStream, maxBytes)
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun readBytesBounded(input: java.io.InputStream, maxBytes: Int): ByteArray? {
+        input.use { stream ->
+            val out = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
+        }
     }
 
     private fun sourceCacheFile(sourceId: String): File {
@@ -250,21 +278,24 @@ class AdBlockFiltersManager(
     private fun fetchRemoteMetadata(url: String): Pair<String?, String?>? {
         return runCatching {
             val conn = URL(url).openConnection() as HttpURLConnection
-            conn.requestMethod = "HEAD"
-            conn.instanceFollowRedirects = true
-            conn.connectTimeout = 12000
-            conn.readTimeout = 12000
-            conn.connect()
-            val etag = conn.getHeaderField("ETag")
-            val lastModified = conn.getHeaderField("Last-Modified")
-            conn.disconnect()
-            etag to lastModified
+            try {
+                conn.requestMethod = "HEAD"
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 12000
+                conn.readTimeout = 12000
+                conn.connect()
+                val etag = conn.getHeaderField("ETag")
+                val lastModified = conn.getHeaderField("Last-Modified")
+                etag to lastModified
+            } finally {
+                conn.disconnect()
+            }
         }.getOrNull()
     }
 
     private fun parseBytesToHosts(bytes: ByteArray): Set<String> {
         return if (isZip(bytes)) {
-            parseZipBytes(bytes)
+            parseZipBytes(bytes, depth = 0, remainingBytes = longArrayOf(MAX_UNZIPPED_BYTES.toLong()))
         } else {
             parseTextToHosts(bytes.toString(StandardCharsets.UTF_8))
         }
@@ -276,16 +307,38 @@ class AdBlockFiltersManager(
             bytes[1] == 'K'.code.toByte()
     }
 
-    private fun parseZipBytes(bytes: ByteArray): Set<String> {
+    private fun parseZipBytes(
+        bytes: ByteArray,
+        depth: Int,
+        remainingBytes: LongArray,
+    ): Set<String> {
+        if (depth > MAX_ZIP_DEPTH) return emptySet()
         val hosts = linkedSetOf<String>()
+        var entryCount = 0
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var entry: ZipEntry? = zis.nextEntry
             while (entry != null) {
+                entryCount++
+                if (entryCount > MAX_ZIP_ENTRIES) break
                 if (!entry.isDirectory) {
-                    val entryBytes = zis.readBytes()
+                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8 * 1024)
+                    var exceeded = false
+                    while (true) {
+                        val read = zis.read(buffer)
+                        if (read == -1) break
+                        remainingBytes[0] -= read.toLong()
+                        if (remainingBytes[0] < 0L) {
+                            exceeded = true
+                            break
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                    if (exceeded) break
+                    val entryBytes = out.toByteArray()
                     val name = entry.name.lowercase(Locale.US)
                     if (name.endsWith(".zip")) {
-                        hosts.addAll(parseZipBytes(entryBytes))
+                        hosts.addAll(parseZipBytes(entryBytes, depth + 1, remainingBytes))
                     } else {
                         hosts.addAll(parseTextToHosts(entryBytes.toString(StandardCharsets.UTF_8)))
                     }
@@ -300,14 +353,19 @@ class AdBlockFiltersManager(
     private fun parseTextToHosts(text: String): Set<String> {
         val hosts = linkedSetOf<String>()
         text.lineSequence().forEach { raw ->
-            val line = raw.trim()
+            val line = raw.substringBefore('#').trim()
             if (line.isEmpty()) return@forEach
-            if (line.startsWith("!") || line.startsWith("#")) return@forEach
-            if (line.startsWith("@@")) return@forEach
-            // Avoid converting ABP/uBO filter syntax into host blocks.
-            // This parser intentionally supports only hosts-format and plain domains.
+            if (line.startsWith("!") || line.startsWith("@@")) return@forEach
+
+            // Support simple ABP/uBO domain rules: ||example.com^ (optionally without $options)
+            if (line.startsWith("||")) {
+                if (line.contains('$') || line.contains('*') || line.contains('/')) return@forEach
+                val domain = line.removePrefix("||").removeSuffix("^").trim()
+                normalizeHost(domain)?.let { hosts.add(it) }
+                return@forEach
+            }
+
             if (
-                line.startsWith("||") ||
                 line.contains("##") ||
                 line.contains("#@#") ||
                 line.contains('$') ||
@@ -315,9 +373,9 @@ class AdBlockFiltersManager(
                 line.contains('^')
             ) return@forEach
 
-            // hosts file style: 0.0.0.0 example.com
-            if (line.contains(' ')) {
-                val parts = line.split(Regex("\\s+"))
+            // hosts file style: 0.0.0.0 example.com (spaces or tabs)
+            if (line.any { it.isWhitespace() }) {
+                val parts = line.split(WHITESPACE_REGEX)
                 val maybeHost = parts.lastOrNull().orEmpty()
                 normalizeHost(maybeHost)?.let { hosts.add(it) }
                 return@forEach
@@ -352,5 +410,13 @@ class AdBlockFiltersManager(
             file.writeText(value)
             true
         }.getOrElse { false }
+    }
+
+    companion object {
+        private const val MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024 // 20 MiB
+        private const val MAX_UNZIPPED_BYTES = 50 * 1024 * 1024 // 50 MiB
+        private const val MAX_ZIP_ENTRIES = 64
+        private const val MAX_ZIP_DEPTH = 2
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

@@ -15,7 +15,7 @@ class NeoBrowserUrlResolver(
         val matcher = ACCEPTED_URI_SCHEMA.matcher(inUrl)
         if (matcher.matches()) {
             val scheme = matcher.group(1).orEmpty()
-            val normalizedScheme = scheme.lowercase(Locale.getDefault())
+            val normalizedScheme = scheme.lowercase(Locale.US)
             if (normalizedScheme != scheme) {
                 inUrl = normalizedScheme + matcher.group(2).orEmpty()
             }
@@ -32,7 +32,7 @@ class NeoBrowserUrlResolver(
 
     companion object {
         private val ACCEPTED_URI_SCHEMA = Pattern.compile(
-            "(?i)((?:http|https|file)://|(?:inline|data|about|javascript):|(?:.*:.*@))(.*)"
+            "(?i)((?:http|https)://|about:blank$)(.*)"
         )
         private const val URL_ENCODED_SPACE = "%20"
     }

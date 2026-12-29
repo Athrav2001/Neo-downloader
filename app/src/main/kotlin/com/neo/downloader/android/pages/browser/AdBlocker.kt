@@ -1,11 +1,12 @@
 package com.neo.downloader.android.pages.browser
 
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 
 class AdBlocker {
-    private val blockedHostsCache = ConcurrentHashMap<String, Boolean>()
-    
+    private val blockedHostsCache = android.util.LruCache<String, Boolean>(2048)
+    @Volatile
+    private var lastDynamicHostsIdentity: Int = 0
+
     fun shouldBlock(
         requestUrl: String,
         pageUrl: String?,
@@ -13,51 +14,59 @@ class AdBlocker {
         dynamicHosts: Set<String> = emptySet(),
     ): Boolean {
         if (isMainFrame) return false
-        
-        // Skip non-ad file types for speed
-        if (isLikelyNonAdResource(requestUrl)) {
-            return false
+
+        val hostsId = System.identityHashCode(dynamicHosts)
+        if (hostsId != lastDynamicHostsIdentity) {
+            synchronized(this) {
+                if (hostsId != lastDynamicHostsIdentity) {
+                    blockedHostsCache.evictAll()
+                    lastDynamicHostsIdentity = hostsId
+                }
+            }
         }
-        
+
         val requestHost = requestUrl.toHost() ?: return false
         val requestHostNoWww = requestHost.removePrefix("www.")
         val pageHostNoWww = pageUrl?.toHost()?.removePrefix("www.")
-        
-        // Check cache first
-        blockedHostsCache[requestHostNoWww]?.let { return it }
-        
+
         // Never block first-party resources; this prevents page/video/image load deadlocks.
         if (pageHostNoWww != null && pageHostNoWww == requestHostNoWww) {
-            blockedHostsCache[requestHostNoWww] = false
             return false
         }
-        
+
+        // Check host-level cache (keyed by pageHost + requestHost, never poisoned by URL markers)
+        val cacheKey = "${pageHostNoWww.orEmpty()}|$requestHostNoWww"
+        blockedHostsCache.get(cacheKey)?.let { if (it) return true }
+
         if (hostInSetOrParent(requestHost, alwaysBlockedHosts)) {
-            blockedHostsCache[requestHostNoWww] = true
+            blockedHostsCache.put(cacheKey, true)
             return true
         }
-        
-        // Apply downloaded host lists only when we can confirm third-party context.
-        if (pageHostNoWww != null && hostInSetOrParent(requestHost, dynamicHosts)) {
-            blockedHostsCache[requestHostNoWww] = true
+
+        // Apply downloaded host lists when request is third-party or page context is missing.
+        if (hostInSetOrParent(requestHost, dynamicHosts)) {
+            blockedHostsCache.put(cacheKey, true)
             return true
         }
-        
+
+        // Skip non-ad static asset types only after checking explicit host blocklists
+        if (isLikelyNonAdResource(requestUrl)) {
+            blockedHostsCache.put(cacheKey, false)
+            return false
+        }
+
         val isThirdParty = pageHostNoWww != null && pageHostNoWww != requestHostNoWww
         val normalizedUrl = requestUrl.lowercase(Locale.US)
-        val result = isThirdParty && adUrlMarkers.any { marker -> marker in normalizedUrl }
-        blockedHostsCache[requestHostNoWww] = result
-        return result
+        return isThirdParty && adUrlMarkers.any { marker -> marker in normalizedUrl }
     }
-    
+
     private fun isLikelyNonAdResource(url: String): Boolean {
-        val lower = url.lowercase(Locale.US)
-        return lower.endsWith(".png") || lower.endsWith(".jpg") || 
-               lower.endsWith(".jpeg") || lower.endsWith(".gif") || 
-               lower.endsWith(".webp") || lower.endsWith(".css") || 
-               lower.endsWith(".js") || lower.endsWith(".woff") || 
-               lower.endsWith(".woff2") || lower.endsWith(".ttf") || 
-               lower.endsWith(".ico")
+        val path = url.substringBefore('#').substringBefore('?').lowercase(Locale.US)
+        return path.endsWith(".png") || path.endsWith(".jpg") ||
+               path.endsWith(".jpeg") || path.endsWith(".gif") ||
+               path.endsWith(".webp") || path.endsWith(".css") ||
+               path.endsWith(".woff") || path.endsWith(".woff2") ||
+               path.endsWith(".ttf") || path.endsWith(".ico")
     }
 
     private fun String.toHost(): String? {

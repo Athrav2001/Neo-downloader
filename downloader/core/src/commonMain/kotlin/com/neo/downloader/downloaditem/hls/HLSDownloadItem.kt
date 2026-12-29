@@ -85,7 +85,9 @@ data class HLSDownloadItem(
     }
 
     override fun validateCredentials() {
-        HttpUrlUtils.isValidUrl(link)
+        require(HttpUrlUtils.isValidUrl(link)) {
+            "url is not valid"
+        }
     }
 
     companion object {
@@ -161,5 +163,6 @@ fun HLSDownloadItem.applyFrom(other: HLSDownloadItem) {
     speedLimit = other.speedLimit
 
     fileChecksum = other.fileChecksum
+    duration = other.duration
     remuxToMp4 = other.remuxToMp4
 }

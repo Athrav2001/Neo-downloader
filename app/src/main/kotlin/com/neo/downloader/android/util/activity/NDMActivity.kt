@@ -74,9 +74,13 @@ abstract class NDMActivity : ComponentActivity(), KoinComponent {
         }
     }
 
+    open val shouldBootDownloadSystem: Boolean = true
+
     override fun onStart() {
         super.onStart()
-        ndmAppManager.bootDownloadSystemAndService()
+        if (shouldBootDownloadSystem) {
+            ndmAppManager.bootDownloadSystemAndService()
+        }
     }
 
     @Composable

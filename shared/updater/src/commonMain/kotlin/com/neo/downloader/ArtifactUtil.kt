@@ -52,7 +52,7 @@ sealed interface InstallableArch {
             return listOf(
                 Universal::fromString,
                 SomeArch::fromString,
-            ).firstNotNullOf {
+            ).firstNotNullOfOrNull {
                 it(archName)
             }
         }
@@ -70,10 +70,10 @@ fun InstallableArch.isUniversal(): Boolean {
 
 object ArtifactUtil {
     val artifactRegex =
-        "(?<appName>[a-zA-Z]+)_(?<version>(\\d+\\.\\d+\\.\\d+))_(?<platform>[a-zA-Z]+)_(?<arch>[a-zA-Z0-9]+)\\.(?<extension>.+)".toRegex()
+        "^(?<appName>[a-zA-Z]+)_(?<version>(\\d+\\.\\d+\\.\\d+))_(?<platform>[a-zA-Z]+)_(?<arch>[a-zA-Z0-9-]+)\\.(?<extension>.+)$".toRegex()
 
     fun getArtifactInfo(name: String): AppArtifactInfo? {
-        val values = artifactRegex.find(name)?.groups ?: return null
+        val values = artifactRegex.matchEntire(name)?.groups ?: return null
         val version = runCatching { values.get("version")?.value }
             .getOrNull()
             ?.let(Version::parse)

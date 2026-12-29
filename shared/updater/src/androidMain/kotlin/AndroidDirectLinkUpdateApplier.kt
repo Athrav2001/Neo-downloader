@@ -25,7 +25,7 @@ class AndroidDirectLinkUpdateApplier(
             updateInfo.updateSource.filterIsInstance<UpdateSource.DirectDownloadLink>()
                 .sortedBy {
                     // universal downloads have bigger size so we put them last
-                    it.installableArch !is InstallableArch.Universal
+                    it.installableArch is InstallableArch.Universal
                 }
         val downloadSource = downloadableSources.find {
             isApk(it.name)

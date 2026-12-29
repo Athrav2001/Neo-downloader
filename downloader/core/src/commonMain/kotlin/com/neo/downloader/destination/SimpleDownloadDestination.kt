@@ -63,6 +63,7 @@ class SimpleDownloadDestination(
     }
 
     override fun onAllPartsCompleted(onProgressUpdate: (Int?) -> Unit) {
+        removeFileHandle()
         if (appendExtensionToIncompleteDownloads) {
             // this function maybe called at some point that we may not even start download yet.
             // for example when the download has already completed, the DownloadJob will call this function! so we should do nothing.
@@ -71,18 +72,16 @@ class SimpleDownloadDestination(
                 return
             }
             val completeFile = outputFile
-            // delete old file if exists to override with new one!
-            if (completeFile.exists()) {
-                completeFile.delete()
-            }
-            try {
-                incompleteFile.tryAtomicMove(completeFile)
-            } catch (e: Exception) {
-                // prevent remove the part file if it can't be moved by us!
-                throw IllegalStateException(
-                    "failed to move .part file to the actual output file! ${e.localizedMessage}",
-                    e
-                )
+            if (incompleteFile.canonicalFile != completeFile.canonicalFile) {
+                try {
+                    incompleteFile.tryAtomicMove(completeFile)
+                } catch (e: Exception) {
+                    // prevent remove the part file if it can't be moved by us!
+                    throw IllegalStateException(
+                        "failed to move .part file to the actual output file! ${e.localizedMessage}",
+                        e
+                    )
+                }
             }
         }
         // clean up junk files called in the super class
@@ -96,19 +95,18 @@ class SimpleDownloadDestination(
         if (!canGetFileWriter()) {
             throw IllegalStateException("First check then ask for...")
         }
-        val outFile = fileToWrite
-        val returned = returnIfAlreadyHaveWriter(part.getID())
-        returned?.let { return it }
-        val writer = DestWriter(
-            part.getID(),
-            outFile,
-            part.current,
-            fileHandle,
-        )
         synchronized(this) {
+            val outFile = fileToWrite
+            returnIfAlreadyHaveWriter(part.getID())?.let { return it }
+            val writer = DestWriter(
+                part.getID(),
+                outFile,
+                part.current,
+                fileHandle,
+            )
             fileParts.add(writer)
+            return writer
         }
-        return writer
     }
 
     override fun flush() {
@@ -172,9 +170,9 @@ class SimpleDownloadDestination(
     }
 
     override fun cleanUpJunkFiles() {
-        // remove incomplete file if exists
+        // remove incomplete file if exists (never delete the actual output file if names match)
         val incompleteFile = incompleteFile
-        if (incompleteFile.exists()) {
+        if (incompleteFile.exists() && incompleteFile.canonicalFile != outputFile.canonicalFile) {
             incompleteFile.delete()
         }
     }
