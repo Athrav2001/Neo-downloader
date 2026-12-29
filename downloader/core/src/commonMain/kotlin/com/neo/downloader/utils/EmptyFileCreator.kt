@@ -32,7 +32,7 @@ class EmptyFileCreator(
 
             val canWeUseSparse = canWeUseSparse(file)
             onProgressUpdate(0)
-            if (length == -1L) {
+            if (length <= 0L) {
                 RandomAccessFile(file, "rw").use {
                     it.setLength(0)
                 }

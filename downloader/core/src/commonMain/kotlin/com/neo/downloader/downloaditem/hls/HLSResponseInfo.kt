@@ -25,7 +25,7 @@ data class HLSResponseInfo(
     override val isSuccessFul: Boolean
         get() = httpResponseInfo.isSuccessFul
     override val requiresAuth: Boolean
-        get() = httpResponseInfo.requireBasicAuth
+        get() = httpResponseInfo.requiresAuth
     override val requireBasicAuth: Boolean
         get() = httpResponseInfo.requireBasicAuth
     override val isWebPage: Boolean
@@ -36,7 +36,20 @@ data class HLSResponseInfo(
     companion object {
         fun fromConnection(connection: Connection<HttpResponseInfo>): HLSResponseInfo {
             expectSuccess(connection)
-            val data = connection.source.buffer().use { it.readUtf8() }
+            val data = connection.source.buffer().use { source ->
+                val out = okio.Buffer()
+                val maxRead = MAXIMUM_ALLOWED_SIZE.toLong() + 1L
+                var total = 0L
+                while (total < maxRead) {
+                    val read = source.read(out, minOf(8192L, maxRead - total))
+                    if (read == -1L) break
+                    total += read
+                }
+                if (total > MAXIMUM_ALLOWED_SIZE) {
+                    throw BadHLSResponseException("HLS playlist exceeds maximum allowed size")
+                }
+                out.readUtf8()
+            }
             val playlist = try {
                 parseHLSAsMediaPlaylist(data)
             } catch (e: Exception) {
@@ -82,7 +95,8 @@ data class HLSResponseInfo(
             if (contentType == null) {
                 error = "no content type is provided"
             } else {
-                val isHLSContentType = hlsPossibleHeaders.any { it.startsWith(contentType, ignoreCase = true) }
+                val mediaType = contentType.substringBefore(';').trim()
+                val isHLSContentType = hlsPossibleHeaders.any { it.equals(mediaType, ignoreCase = true) }
                 if (!isHLSContentType) {
                     error = "content type is not hls compatible: $contentType"
                 }

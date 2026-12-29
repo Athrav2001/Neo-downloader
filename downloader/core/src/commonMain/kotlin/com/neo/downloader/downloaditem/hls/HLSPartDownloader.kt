@@ -43,12 +43,24 @@ class HLSPartDownloader(
         requireNotNull(fullLink) {
             "link is incorrect! ${part.link}"
         }
+        val baseHttpUrl = HttpUrlUtils.createURL(baseURL)
+        val sameOrigin = baseHttpUrl.scheme.equals(fullLink.scheme, ignoreCase = true) &&
+            baseHttpUrl.host.equals(fullLink.host, ignoreCase = true) &&
+            baseHttpUrl.port == fullLink.port
+        val effectiveHeaders = if (sameOrigin) {
+            headers
+        } else {
+            headers?.filterKeys {
+                !it.equals("Cookie", ignoreCase = true) &&
+                    !it.equals("Authorization", ignoreCase = true)
+            }
+        }
         val connect = client.connect(
             HttpDownloadCredentials(
                 link = fullLink.toString(),
-                headers = headers,
-                username = username,
-                password = password,
+                headers = effectiveHeaders,
+                username = if (sameOrigin) username else null,
+                password = if (sameOrigin) password else null,
                 downloadPage = downloadPage,
                 userAgent = userAgent,
             ),
@@ -58,10 +70,11 @@ class HLSPartDownloader(
             connect.close()
             throw CancellationException()
         }
-        if (!connect.responseInfo.isSuccessFul) {
-            connect.close()
-            throw CancellationException()
-        }
+        runCatching {
+            connect.responseInfo.expectSuccess()
+        }.onFailure {
+            runCatching { connect.close() }
+        }.getOrThrow()
         part.length = connect.responseInfo.contentLength
         return connect.let {
             it.copy(

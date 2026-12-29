@@ -246,20 +246,28 @@ class NDMWebViewClient(
         pageUrl: String?,
     ): Boolean {
         val req = runCatching { Uri.parse(requestUrl) }.getOrNull() ?: return false
-        val reqHost = req.host?.lowercase().orEmpty()
+        val reqHost = req.host?.lowercase(java.util.Locale.US).orEmpty()
         val pageHost = pageUrl
-            ?.let { runCatching { Uri.parse(it).host?.lowercase().orEmpty() }.getOrDefault("") }
+            ?.let { runCatching { Uri.parse(it).host?.lowercase(java.util.Locale.US).orEmpty() }.getOrDefault("") }
             .orEmpty()
-        val fromGooglePage = pageHost.contains("google.")
-        val fromYoutubePage = pageHost.contains("youtube.com") || pageHost.contains("youtu.be")
+        val fromGooglePage = isGoogleDomain(pageHost)
+        val fromYoutubePage = isHostOrSubdomain(pageHost, "youtube.com") || isHostOrSubdomain(pageHost, "youtu.be")
         if (!fromGooglePage && !fromYoutubePage) return false
-        return reqHost.contains("google.") ||
-            reqHost.contains("gstatic.com") ||
-            reqHost.contains("googleapis.com") ||
-            reqHost.contains("youtube.com") ||
-            reqHost.contains("googlevideo.com") ||
-            reqHost.contains("ytimg.com") ||
-            reqHost.contains("youtubei.googleapis.com")
+        return isGoogleDomain(reqHost) ||
+            isHostOrSubdomain(reqHost, "gstatic.com") ||
+            isHostOrSubdomain(reqHost, "googleapis.com") ||
+            isHostOrSubdomain(reqHost, "youtube.com") ||
+            isHostOrSubdomain(reqHost, "googlevideo.com") ||
+            isHostOrSubdomain(reqHost, "ytimg.com")
+    }
+
+    private fun isHostOrSubdomain(host: String, domain: String): Boolean {
+        return host == domain || host.endsWith(".$domain")
+    }
+
+    private fun isGoogleDomain(host: String): Boolean {
+        if (host.isBlank()) return false
+        return GOOGLE_DOMAIN_REGEX.matches(host)
     }
 
     override fun shouldOverrideUrlLoading(
@@ -350,6 +358,7 @@ class NDMWebViewClient(
     }
 
     companion object {
+        private val GOOGLE_DOMAIN_REGEX = Regex("""^(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2})?$""")
         private val EMPTY_RESPONSE = WebResourceResponse(
             "text/plain",
             "utf-8",
@@ -512,6 +521,8 @@ class NDMChromeClient(
 class NDMWebView(
     context: Context,
 ) : WebView(context) {
+    @Volatile
     var openedBy: String? = null
+    @Volatile
     var tabId: String? = null
 }

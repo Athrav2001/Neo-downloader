@@ -21,37 +21,47 @@ class SegmentedDownloadDestination(
     }
 
     override fun getWriterFor(part: DownloadPart): DestWriter {
-        tempDirectory.mkdirs()
-        val tFile = getFileOfPart(part)
-        val writer = FileSystem.SYSTEM.openReadWrite(tFile.toOkioPath(), mustCreate = false, mustExist = false)
-        val newSize = if (appendMode) {
-            writer.size()
-        } else {
-            // part starts from the beginning
-            0
-        }
-        writer.resize(newSize)
-        val destWriter = DestWriter(
-            id = part.getID(),
-            file = tFile,
-            seekPos = newSize,
-            writer = writer,
-        )
         synchronized(this) {
+            returnIfAlreadyHaveWriter(part.getID())?.let { return it }
+            tempDirectory.mkdirs()
+            val tFile = getFileOfPart(part)
+            val writer = FileSystem.SYSTEM.openReadWrite(tFile.toOkioPath(), mustCreate = false, mustExist = false)
+            val newSize = if (appendMode) {
+                writer.size()
+            } else {
+                // part starts from the beginning
+                0
+            }
+            writer.resize(newSize)
+            val destWriter = DestWriter(
+                id = part.getID(),
+                file = tFile,
+                seekPos = newSize,
+                writer = writer,
+            )
             fileParts.add(destWriter)
+            return destWriter
         }
-        return destWriter
     }
 
-    override fun onPartCancelled(part: DownloadPart) {
-        super.onPartCancelled(part)
+    override fun onPartCompleted(part: DownloadPart) {
         val id = part.getID()
         synchronized(this) {
             fileParts
-                .find { it.id == id }
-                ?.writer
-                ?.closeQuietly()
+                .filter { it.id == id }
+                .forEach { it.writer.closeQuietly() }
         }
+        super.onPartCompleted(part)
+    }
+
+    override fun onPartCancelled(part: DownloadPart) {
+        val id = part.getID()
+        synchronized(this) {
+            fileParts
+                .filter { it.id == id }
+                .forEach { it.writer.closeQuietly() }
+        }
+        super.onPartCancelled(part)
     }
 
 
@@ -72,6 +82,10 @@ class SegmentedDownloadDestination(
     }
 
     override fun cleanUpJunkFiles() {
+        synchronized(this) {
+            fileParts.forEach { it.writer.closeQuietly() }
+            fileParts.clear()
+        }
         runCatching {
             FileSystem.SYSTEM.deleteRecursively(tempDirectory.toOkioPath())
         }
@@ -123,7 +137,7 @@ class SegmentedDownloadDestination(
     override fun flush() {
         synchronized(this) {
             fileParts.forEach {
-                it.writer.flush()
+                runCatching { it.writer.flush() }
             }
         }
     }

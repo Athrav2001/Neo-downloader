@@ -7,6 +7,8 @@ abstract class BaseUpdateApplier : UpdateApplier {
     abstract override fun updateSupported(): Boolean
 
     abstract fun getUpdatePreparer(): UpdatePreparer
+    private val preparingFlag = java.util.concurrent.atomic.AtomicBoolean(false)
+
     override suspend fun applyUpdate(
         updateInfo: UpdateInfo,
     ) {
@@ -14,42 +16,35 @@ abstract class BaseUpdateApplier : UpdateApplier {
             return
         }
         validateAppStateOnApplyUpdate()
-        //it is only check for same instance
-        // if I faced to multiple update (when user press "update" many times)
-        // I have to cancel this suspension job and create a new instance instead
-        if (preparing) {
+        if (!preparingFlag.compareAndSet(false, true)) {
             return
         }
-        preparing = true
-
-        val downloadSource = getBestDownloadSource(updateInfo)
-        val updatePreparer = getUpdatePreparer()
-        val preparedUpdate = try {
-            updatePreparer.prepareUpdate(downloadSource)
-        } catch (e: Exception) {
-            preparing = false
-            throw e
-        }
-        if (!preparedUpdate.isValid()) {
-            preparing = false
-            return
-        }
-        val updateInstaller = getUpdateInstaller(preparedUpdate)
-//        updateDownloader.removeUpdate(updateInfo)
         try {
-            updateInstaller.installUpdate()
-        } catch (e: Exception) {
-            throw RuntimeException(
-                buildString {
-                    appendLine("can't start installation")
-                    e.localizedMessage?.let(this::append)
-                },
-                e,
-            )
+            val downloadSource = getBestDownloadSource(updateInfo)
+            val updatePreparer = getUpdatePreparer()
+            val preparedUpdate = updatePreparer.prepareUpdate(downloadSource)
+            if (!preparedUpdate.isValid()) {
+                return
+            }
+            val updateInstaller = getUpdateInstaller(preparedUpdate)
+            try {
+                updateInstaller.installUpdate()
+            } catch (e: Exception) {
+                throw RuntimeException(
+                    buildString {
+                        appendLine("can't start installation")
+                        e.localizedMessage?.let(this::append)
+                    },
+                    e,
+                )
+            }
+        } finally {
+            preparingFlag.set(false)
         }
     }
 
-    protected var preparing: Boolean = false
+    protected val preparing: Boolean
+        get() = preparingFlag.get()
 
     protected fun extension(name: String): String {
         return name.substringAfterLast('.', "")

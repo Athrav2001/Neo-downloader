@@ -21,7 +21,13 @@ class GithubUpdateChecker(
         val updateSources = mutableListOf<UpdateSource>()
         var foundVersion: Version? = null
         var initializedVersionFromAssetNames = false
+        val sha256AssetsByBaseName = release.assets
+            .filter { it.name.endsWith(".sha256", ignoreCase = true) }
+            .associateBy { it.name.dropLast(".sha256".length) }
         for (asset in release.assets) {
+            val isHashFile = asset.name.endsWith(".md5", ignoreCase = true) ||
+                asset.name.endsWith(".sha256", ignoreCase = true)
+            if (isHashFile) continue
             val v = ArtifactUtil.getArtifactInfo(asset.name) ?: continue
             if (v.platform != currentPlatform) continue
             // universal builds should be installed on any arch
@@ -30,19 +36,19 @@ class GithubUpdateChecker(
                 foundVersion = v.version
                 initializedVersionFromAssetNames = true
             }
-            val isHashFile = asset.name.endsWith(".md5")
-            if (isHashFile) {
-                // nothing for now!
-            } else {
-                updateSources.add(
-                    UpdateSource.DirectDownloadLink(
-                        link = asset.downloadLink,
-                        name = asset.name,
-                        hash = null,
-                        installableArch = v.arch,
-                    )
+            val sha256Hash = sha256AssetsByBaseName[asset.name]
+                ?.let { githubApi.fetchText(it.downloadLink) }
+                ?.trim()
+                ?.substringBefore(' ')
+                ?.takeIf { SHA256_REGEX.matches(it) }
+            updateSources.add(
+                UpdateSource.DirectDownloadLink(
+                    link = asset.downloadLink,
+                    name = asset.name,
+                    hash = sha256Hash,
+                    installableArch = v.arch,
                 )
-            }
+            )
         }
         return UpdateInfo(
             version = foundVersion
@@ -52,5 +58,9 @@ class GithubUpdateChecker(
             changeLog = release.body ?: "",
             updateSource = updateSources
         )
+    }
+
+    private companion object {
+        val SHA256_REGEX = Regex("^[a-fA-F0-9]{64}$")
     }
 }

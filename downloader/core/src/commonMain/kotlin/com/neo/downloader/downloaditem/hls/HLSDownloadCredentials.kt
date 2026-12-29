@@ -28,6 +28,8 @@ data class HLSDownloadCredentials(
     }
 
     override fun validateCredentials() {
-        HttpUrlUtils.isValidUrl(link)
+        require(HttpUrlUtils.isValidUrl(link)) {
+            "url is not valid"
+        }
     }
 }

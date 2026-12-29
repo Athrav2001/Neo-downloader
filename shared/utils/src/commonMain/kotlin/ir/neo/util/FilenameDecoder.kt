@@ -27,13 +27,12 @@ object FilenameDecoder {
                     if ((strIndex + 2) >= encoded.length) {
                         throw IllegalArgumentException("Incomplete percent encoding at position $strIndex")
                     }
-                    bytes[byteIndex++] = Integer.parseInt(
-                        encoded,
-                        // after % take two chars
-                        strIndex + 1,
-                        strIndex + 3,
-                        16
-                    ).toByte()
+                    val hi = encoded[strIndex + 1]
+                    val lo = encoded[strIndex + 2]
+                    if (!hi.isHexDigit() || !lo.isHexDigit()) {
+                        throw IllegalArgumentException("Invalid percent encoding at position $strIndex")
+                    }
+                    bytes[byteIndex++] = ((hi.digitToInt(16) shl 4) or lo.digitToInt(16)).toByte()
                     strIndex += 3 // %ab (3 chars)
                     if (strIndex < encoded.length) {
                         ch = encoded[strIndex]
@@ -57,5 +56,9 @@ object FilenameDecoder {
         } else {
             encoded
         }
+    }
+
+    private fun Char.isHexDigit(): Boolean {
+        return this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
     }
 }

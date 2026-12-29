@@ -32,8 +32,8 @@ object IncompleteFileUtil {
                         .coerceAtLeast(0)
                 )
             } else {
-                // and some other systems which have a maximum file name length of 255 characters
-                file.name.take(SYSTEM_MAXIMUM_FILE_LENGTH - ext.length)
+                // Linux/Android NAME_MAX limit is 255 UTF-8 bytes
+                truncateToUtf8Bytes(file.name, (SYSTEM_MAXIMUM_FILE_LENGTH - ext.toByteArray(Charsets.UTF_8).size).coerceAtLeast(0))
             }
             val parent = requireNotNull(file.parentFile) {
                 "File has no parent directory: ${file.absolutePath}"
@@ -41,5 +41,27 @@ object IncompleteFileUtil {
             return parent.resolve(trimmedFileName + ext)
         }
         return file
+    }
+
+    private fun truncateToUtf8Bytes(text: String, maxBytes: Int): String {
+        if (maxBytes <= 0) return ""
+        val sb = StringBuilder()
+        var usedBytes = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            val cpBytes = when {
+                codePoint <= 0x7F -> 1
+                codePoint <= 0x7FF -> 2
+                codePoint <= 0xFFFF -> 3
+                else -> 4
+            }
+            if (usedBytes + cpBytes > maxBytes) break
+            sb.appendCodePoint(codePoint)
+            usedBytes += cpBytes
+            index += charCount
+        }
+        return sb.toString()
     }
 }

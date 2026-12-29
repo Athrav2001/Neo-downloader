@@ -17,7 +17,14 @@ class StartOnBootBroadcastReceiver : BroadcastReceiver(), KoinComponent {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
             if (appSettingStorage.autoStartOnBoot.value) {
-                appManager.bootDownloadSystemAndService()
+                val pendingResult = goAsync()
+                CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try {
+                        appManager.bootDownloadSystemAndService()
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
             }
         }
     }

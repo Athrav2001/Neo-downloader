@@ -22,6 +22,7 @@ import com.neo.downloader.android.ui.configurable.SheetInput
 import com.neo.downloader.resources.Res
 import com.neo.downloader.shared.ui.widget.MyTextField
 import com.neo.downloader.shared.util.ui.theme.mySpacings
+import ir.neo.util.HttpUrlUtils
 import ir.neo.util.compose.asStringSource
 import ir.neo.util.compose.resources.myStringResource
 
@@ -43,7 +44,7 @@ fun EditBookmarkSheet(
     SheetInput(
         title = sheetTitle.asStringSource(),
         validate = {
-            it.title.isNotEmpty() && it.url.isNotEmpty()
+            it.title.isNotEmpty() && HttpUrlUtils.isValidUrl(it.url.trim())
         },
         isOpened = true,
         initialValue = { initialValue },

@@ -47,6 +47,8 @@ class UpdateManager(
                 UpdateCheckStatus.NewUpdate
             }
             checkedData
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             _updateCheckStatus.update { UpdateCheckStatus.Error(e) }
             null

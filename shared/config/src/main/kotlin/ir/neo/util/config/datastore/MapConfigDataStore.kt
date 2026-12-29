@@ -32,8 +32,10 @@ class MyConfigSerializer(
             MapConfig().apply {
                 try {
                     loadFromJson(json.decodeFromStream(input))
-                }catch (e:SerializationException){
-                    throw CorruptionException("Json is corrupted",e)
+                } catch (e: SerializationException) {
+                    throw CorruptionException("Json is corrupted", e)
+                } catch (e: IllegalArgumentException) {
+                    throw CorruptionException("Json config value is invalid", e)
                 }
             }
         }

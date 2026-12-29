@@ -32,8 +32,21 @@ fun File.tryAtomicMove(destination: File) {
         if (!e.message.orEmpty().contains("atomic move")) {
             throw e
         }
-        FileSystem.SYSTEM.delete(target, false)
-        FileSystem.SYSTEM.copy(source, target)
-        FileSystem.SYSTEM.delete(source)
+        val tempTarget = destination.parentFile
+            ?.resolve(".${destination.name}.${System.nanoTime()}.tmp")
+            ?.toOkioPath()
+        if (tempTarget != null) {
+            try {
+                FileSystem.SYSTEM.copy(source, tempTarget)
+                FileSystem.SYSTEM.atomicMove(tempTarget, target)
+                FileSystem.SYSTEM.delete(source, false)
+            } catch (copyError: IOException) {
+                runCatching { FileSystem.SYSTEM.delete(tempTarget, false) }
+                throw copyError
+            }
+        } else {
+            FileSystem.SYSTEM.copy(source, target)
+            FileSystem.SYSTEM.delete(source, false)
+        }
     }
 }

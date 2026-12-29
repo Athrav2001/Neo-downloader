@@ -88,10 +88,11 @@ object CiUtils {
         destinationFolder: File,
         name: String,
     ) {
+        destinationFolder.mkdirs()
         val destinationExeFile = destinationFolder.resolve(name)
-        src.copyTo(destinationExeFile)
-        val md5File = destinationFolder.resolve("$name.md5")
-        md5File.writeText(HashUtils.md5(src))
+        src.copyTo(destinationExeFile, overwrite = true)
+        val sha256File = destinationFolder.resolve("$name.sha256")
+        sha256File.writeText(HashUtils.sha256(src))
     }
 
     fun movePackagedAndCreateSignature(

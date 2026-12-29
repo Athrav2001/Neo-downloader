@@ -153,7 +153,7 @@ data class AppSettingsModel(
         }
 
         override fun set(source: MapConfig, focus: AppSettingsModel): MapConfig {
-            return source.apply {
+            return MapConfig(source).apply {
                 put(Keys.theme, focus.theme)
                 put(Keys.defaultDarkTheme, focus.defaultDarkTheme)
                 put(Keys.defaultLightTheme, focus.defaultLightTheme)

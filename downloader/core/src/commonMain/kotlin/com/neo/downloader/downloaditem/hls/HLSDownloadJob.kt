@@ -326,11 +326,8 @@ class HLSDownloadJob(
                 }
             }
         }
-        val allHaveError = partDownloaderList.values
-            .filter { it.active }
-            .all {
-                it.injured()
-            }
+        val activeParts = partDownloaderList.values.filter { it.active }
+        val allHaveError = activeParts.isNotEmpty() && activeParts.all { it.injured() }
         if (allHaveError && !paused) {
 //            println("all have error!")
             downloadFailedRetryOrPause(
@@ -361,7 +358,7 @@ class HLSDownloadJob(
     ) {
         //moving to the main scope and request to cancel activeDownload scope!
         scope.launch {
-            if (isInFirstResume && failedDownloadTries == 0 && shouldRetryIfInitialFailed()) {
+            if (isInFirstResume && failedDownloadTries == 0 && !shouldRetryIfInitialFailed()) {
                 if (ExceptionUtils.isNetworkError(e) || ExceptionUtils.isResponseError(e)) {
                     pause(e)
                     return@launch
@@ -426,6 +423,7 @@ class HLSDownloadJob(
             }
 
             PartDownloadStatus.Completed -> {
+                destination.onPartCompleted(partDownloader.part)
                 if (getParts().all { it.isCompleted }) {
                     onDownloadFinished()
                 } else {
@@ -625,51 +623,57 @@ class HLSDownloadJob(
     }
 
     override fun onDownloadFinishedBeforeSave() {
-        maybeRemuxToMp4()
-        downloadItem.contentLength = destination.outputFile.length()
+        val remuxedLength = maybeRemuxToMp4()
+        downloadItem.contentLength = remuxedLength ?: destination.outputFile.length()
     }
 
-    private fun maybeRemuxToMp4() {
-        if (!downloadItem.remuxToMp4) return
+    private fun maybeRemuxToMp4(): Long? {
+        if (!downloadItem.remuxToMp4) return null
         val source = destination.outputFile
-        if (!source.exists() || source.length() <= 0L) return
+        if (!source.exists() || source.length() <= 0L) return null
 
-        val target = resolveRemuxTarget(source)
-        val replaceInPlace = target.name == TEMP_REMUX_FILE_NAME
-        runCatching {
+        val isAlreadyMp4 = source.name.endsWith(".mp4", ignoreCase = true)
+        val parent = source.parentFile ?: return null
+        val tempTarget = parent.resolve(".ndm_ffmpeg_remux_${id}_${System.nanoTime()}.mp4")
+        val finalTarget = if (isAlreadyMp4) {
+            source
+        } else {
+            val baseName = source.name.substringBeforeLast('.', source.name)
+            resolveUniqueFile(parent, baseName, "mp4")
+        }
+        return runCatching {
             val success = HlsRemuxBridge.remuxToMp4(
                 inputPath = source.absolutePath,
-                outputPath = target.absolutePath,
+                outputPath = tempTarget.absolutePath,
                 timeoutMinutes = FFMPEG_TIMEOUT_MINUTES,
             )
-            if (!success || !target.exists() || target.length() <= 0L) {
-                return
+            if (!success || !tempTarget.exists() || tempTarget.length() <= 0L) {
+                tempTarget.delete()
+                return null
             }
 
-            if (replaceInPlace) {
+            tempTarget.tryAtomicMove(finalTarget)
+            if (!isAlreadyMp4) {
                 source.delete()
-                target.tryAtomicMove(source)
-            } else {
-                source.delete()
-                downloadItem.name = target.name
+                downloadItem.name = finalTarget.name
             }
-            downloadItem.contentLength = if (replaceInPlace) source.length() else target.length()
+            val newLength = finalTarget.length()
+            downloadItem.contentLength = newLength
+            newLength
         }.onFailure {
+            tempTarget.delete()
             it.printStackTrace()
-        }
+        }.getOrNull()
     }
 
-    private fun resolveRemuxTarget(source: File): File {
-        val name = source.name
-        val parent = requireNotNull(source.parentFile) {
-            "Source file has no parent directory: ${source.absolutePath}"
+    private fun resolveUniqueFile(parent: File, baseName: String, ext: String): File {
+        var candidate = parent.resolve("$baseName.$ext")
+        var counter = 1
+        while (candidate.exists()) {
+            candidate = parent.resolve("${baseName}_$counter.$ext")
+            counter++
         }
-        return if (name.endsWith(".mp4", ignoreCase = true)) {
-            parent.resolve(TEMP_REMUX_FILE_NAME)
-        } else {
-            val baseName = name.substringBeforeLast('.', name)
-            parent.resolve("$baseName.mp4")
-        }
+        return candidate
     }
 
     private var lastSavedDownloadItem: HLSDownloadItem? = null
@@ -724,6 +728,5 @@ class HLSDownloadJob(
 
     private companion object {
         const val FFMPEG_TIMEOUT_MINUTES = 30L
-        const val TEMP_REMUX_FILE_NAME = ".ndm_ffmpeg_remux.mp4"
     }
 }

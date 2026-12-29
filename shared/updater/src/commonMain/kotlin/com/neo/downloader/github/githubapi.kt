@@ -50,4 +50,32 @@ class GithubApi(
             return release
         }
     }
+
+    suspend fun fetchText(url: String, maxBytes: Int = 4096): String? {
+        if (!url.startsWith("https://", ignoreCase = true)) return null
+        val response = runCatching {
+            client.newCall(
+                Request.Builder()
+                    .url(url)
+                    .build()
+            ).await()
+        }.getOrNull() ?: return null
+        return response.use {
+            if (!it.isSuccessful) return@use null
+            val bytes = it.body.byteStream().use { stream ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(1024)
+                var total = 0
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read == -1) break
+                    total += read
+                    if (total > maxBytes) return@use null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            } ?: return@use null
+            bytes.toString(Charsets.UTF_8)
+        }
+    }
 }

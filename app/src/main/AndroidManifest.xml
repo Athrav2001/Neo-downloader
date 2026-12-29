@@ -10,8 +10,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
@@ -36,7 +36,7 @@
         </activity>
         <activity
                 android:name=".pages.singledownload.SingleDownloadPageActivity"
-                android:exported="true"
+                android:exported="false"
                 android:theme="@style/Theme.NeoDownloader.Transparent"
                 android:windowSoftInputMode="adjustResize"
         />
@@ -108,7 +108,11 @@
                 android:name=".service.DownloadSystemService"
                 android:exported="false"
                 android:foregroundServiceType="specialUse"
-        />
+        >
+            <property
+                    android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                    android:value="User-initiated background file and media downloads"/>
+        </service>
 
         <receiver
                 android:name=".receiver.StartOnBootBroadcastReceiver"

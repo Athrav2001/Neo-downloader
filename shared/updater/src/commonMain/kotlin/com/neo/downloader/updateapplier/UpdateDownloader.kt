@@ -16,12 +16,32 @@ interface UpdatePreparer {
 
 abstract class UpdateDownloader : UpdatePreparer {
     data class PreparedUpdateFile(
-        val file: File
+        val file: File,
+        val expectedSha256: String? = null,
     ) : UpdatePreparer.PreparedUpdate {
         override fun isValid(): Boolean {
-            return file.exists()
+            if (!file.exists() || !file.isFile || file.length() <= 0L) {
+                return false
+            }
+            val expected = expectedSha256?.trim()?.takeIf { it.isNotEmpty() } ?: return true
+            val actual = computeSha256(file) ?: return false
+            return actual.equals(expected, ignoreCase = true)
         }
 
+        private fun computeSha256(target: File): String? {
+            return runCatching {
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                target.inputStream().use { stream ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read == -1) break
+                        md.update(buffer, 0, read)
+                    }
+                }
+                md.digest().joinToString("") { "%02x".format(it) }
+            }.getOrNull()
+        }
     }
 
     override fun accept(updateSource: UpdateSource): Boolean {
@@ -29,8 +49,10 @@ abstract class UpdateDownloader : UpdatePreparer {
     }
 
     override suspend fun prepareUpdate(source: UpdateSource): UpdatePreparer.PreparedUpdate {
+        val directSource = source as UpdateSource.DirectDownloadLink
         return PreparedUpdateFile(
-            downloadUpdateFile(source as UpdateSource.DirectDownloadLink)
+            file = downloadUpdateFile(directSource),
+            expectedSha256 = directSource.hash,
         )
     }
 

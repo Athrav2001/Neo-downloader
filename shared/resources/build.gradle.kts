@@ -113,7 +113,7 @@ abstract class GenerateResourceMap @Inject constructor(
                 it
                     .relativeTo(base).toString()
                     .replace("\\", "/")
-            }
+            }.sorted()
         val content = buildString {
             appendLine("package ${packageName.get()}")
             appendLine("object ResourceMap {")
@@ -125,7 +125,7 @@ abstract class GenerateResourceMap @Inject constructor(
             appendLine("  )")
             appendLine("}")
         }
-        outputDir.file(generatedFileName).get().asFile.writer().use {
+        outputDir.file(generatedFileName).get().asFile.writer(Charsets.UTF_8).use {
             it.write(content)
         }
     }
@@ -153,8 +153,8 @@ abstract class PropertiesToKotlinTask @Inject constructor(
     fun run() {
         val properties = Properties()
         propertyFiles.forEach { file ->
-            file.inputStream().use { inputStream ->
-                properties.load(inputStream)
+            file.reader(Charsets.UTF_8).use { reader ->
+                properties.load(reader)
             }
         }
         val content = createFileString(
@@ -162,7 +162,7 @@ abstract class PropertiesToKotlinTask @Inject constructor(
             myStringResourceClass.get(),
             properties
         )
-        outputDir.file(generatedFileName).get().asFile.writer().use {
+        outputDir.file(generatedFileName).get().asFile.writer(Charsets.UTF_8).use {
             it.write(content)
         }
     }
@@ -178,10 +178,11 @@ abstract class PropertiesToKotlinTask @Inject constructor(
         fun findVariablesOfValue(value: String): List<String> {
             return variableRegex
                 .findAll(value)
-                .toList()
                 .map {
                     it.groups["variable"]!!.value
                 }
+                .distinct()
+                .toList()
         }
 
         fun propertyToCode(key: String, value: String): String {

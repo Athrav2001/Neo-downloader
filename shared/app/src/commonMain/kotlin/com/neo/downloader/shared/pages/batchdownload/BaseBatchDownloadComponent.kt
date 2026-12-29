@@ -156,8 +156,8 @@ data class WildcardString(
             return str
         }
         val length = when (wildcardLength) {
-            is WildcardLength.Custom -> wildcardLength.v.coerceAtLeast(minimumAllowed)
-            WildcardLength.Auto -> minimumAllowed
+            is WildcardLength.Custom -> wildcardLength.v.coerceAtLeast(minimumAllowed).coerceAtMost(MAX_WILDCARD_LENGTH)
+            WildcardLength.Auto -> minimumAllowed.coerceAtMost(MAX_WILDCARD_LENGTH)
             WildcardLength.Unspecified -> null
         }
         if (length != null) {
@@ -178,7 +178,11 @@ data class WildcardString(
         return get(range.last)
     }
 
-    fun size() = range.last - range.first + 1
+    fun size(): Long = (range.last.toLong() - range.first.toLong() + 1L)
+
+    companion object {
+        const val MAX_WILDCARD_LENGTH = 16
+    }
 
     override fun iterator(): Iterator<String> {
         return range

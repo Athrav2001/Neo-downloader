@@ -442,11 +442,8 @@ class HttpDownloadJob(
                 }
             }
         }
-        val allHaveError = partDownloaderList.values
-            .filter { it.active }
-            .all {
-                it.injured()
-            }
+        val activeParts = partDownloaderList.values.filter { it.active }
+        val allHaveError = activeParts.isNotEmpty() && activeParts.all { it.injured() }
         if (allHaveError && !paused) {
 //            println("all have error!")
             downloadFailedRetryOrPause(
@@ -477,7 +474,7 @@ class HttpDownloadJob(
     ) {
         //moving to the main scope and request to cancel activeDownload scope!
         scope.launch {
-            if (isInFirstResume && failedDownloadTries == 0 && shouldRetryIfInitialFailed()) {
+            if (isInFirstResume && failedDownloadTries == 0 && !shouldRetryIfInitialFailed()) {
                 if (ExceptionUtils.isNetworkError(e) || ExceptionUtils.isResponseError(e)) {
                     pause(e)
                     return@launch
@@ -542,6 +539,7 @@ class HttpDownloadJob(
             }
 
             PartDownloadStatus.Completed -> {
+                destination.onPartCompleted(partDownloader.part)
                 if (getParts().all { it.isCompleted }) {
                     onDownloadFinished()
                 } else {
