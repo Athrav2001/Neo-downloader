@@ -139,6 +139,7 @@ class HttpDownloadJob(
             tempFile.delete()
             File(tempFile.parentFile, "${tempFile.name}.part").delete()
             getPairedAudioTempFile().delete()
+            getPairedAudioDoneFile().delete()
         }
         strictDownload = true
         downloadedSizeBeforeRetry = 0 // nothing
@@ -821,6 +822,32 @@ class HttpDownloadJob(
         return parent.resolve(".ndm_paired_audio_${id}.$audioExt")
     }
 
+    private fun getPairedAudioDoneFile(): File {
+        val audioFile = getPairedAudioTempFile()
+        val parent = audioFile.parentFile ?: File(".")
+        return parent.resolve(".ndm_paired_audio_${id}.done")
+    }
+
+    private fun isPairedAudioComplete(audioFile: File): Boolean {
+        val partFile = File(audioFile.parentFile, "${audioFile.name}.part")
+        return audioFile.exists() &&
+            audioFile.length() > 0L &&
+            !partFile.exists() &&
+            getPairedAudioDoneFile().exists()
+    }
+
+    private fun markPairedAudioComplete(audioFile: File) {
+        val partFile = File(audioFile.parentFile, "${audioFile.name}.part")
+        if (audioFile.exists() && audioFile.length() > 0L && !partFile.exists()) {
+            runCatching {
+                getPairedAudioDoneFile().apply {
+                    parentFile?.mkdirs()
+                    writeText(audioFile.length().toString())
+                }
+            }
+        }
+    }
+
     private fun startPairedAudioPrefetchIfNeeded(
         targetScope: CoroutineScope,
         preferYtDlp: Boolean = false,
@@ -863,8 +890,10 @@ class HttpDownloadJob(
                 )
             }
             if (ok) {
+                markPairedAudioComplete(targetFile)
                 prefetchedAudioFile = targetFile
             } else {
+                runCatching { getPairedAudioDoneFile().delete() }
                 pairedAudioPrefetchFailed = true
             }
         }
@@ -939,7 +968,10 @@ class HttpDownloadJob(
                 pairedAudioPrefetchFailed = false
                 ytDlpAudioBytes = 0L
                 YtDlpFallbackBridge.handler?.cancel(ytDlpAudioProcessId)
-                runCatching { getPairedAudioTempFile().delete() }
+                runCatching {
+                    getPairedAudioTempFile().delete()
+                    getPairedAudioDoneFile().delete()
+                }
                 saveState()
                 cancelDownloadScope()
                 stopAllParts()
@@ -969,6 +1001,7 @@ class HttpDownloadJob(
             val audioTemp = getPairedAudioTempFile()
             audioTemp.delete()
             File(audioTemp.parentFile, "${audioTemp.name}.part").delete()
+            getPairedAudioDoneFile().delete()
         }
     }
 
@@ -1006,9 +1039,9 @@ class HttpDownloadJob(
             if (hasPairedAudio) {
                 val tempAudioFile = getPairedAudioTempFile()
                 tempAudioFile.parentFile?.mkdirs()
-                val alreadyHaveAudio = prefetchedAudioFile?.let { it.exists() && it.length() > 0L } == true ||
-                    (tempAudioFile.exists() && tempAudioFile.length() > 0L)
+                val alreadyHaveAudio = isPairedAudioComplete(tempAudioFile)
                 if (!alreadyHaveAudio) {
+                    runCatching { getPairedAudioDoneFile().delete() }
                     _status.value = DownloadJobStatus.PreparingFile(percent = 0, label = "Downloading audio...")
                     ytDlpAudioBytes = tempFilePlusPartLength(tempAudioFile)
                     coroutineScope {
@@ -1043,9 +1076,12 @@ class HttpDownloadJob(
                         }
                     }
                     currentCoroutineContext().ensureActive()
-                    if (!tempAudioFile.exists() || tempAudioFile.length() <= 0L) {
-                        throw IllegalStateException("Audio download failed (output file missing or empty)")
+                    val audioPartFile = File(tempAudioFile.parentFile, "${tempAudioFile.name}.part")
+                    if (!tempAudioFile.exists() || tempAudioFile.length() <= 0L || audioPartFile.exists()) {
+                        runCatching { getPairedAudioDoneFile().delete() }
+                        throw IllegalStateException("Audio download incomplete (missing, empty, or .part remaining)")
                     }
+                    markPairedAudioComplete(tempAudioFile)
                 }
                 ytDlpAudioBytes = tempAudioFile.length()
                 prefetchedAudioFile = tempAudioFile
@@ -1143,23 +1179,22 @@ class HttpDownloadJob(
 
         try {
             var audioDownloaded = false
-            // 1. Reuse audio already downloaded by the audio-first yt-dlp step or prefetch.
+            // 1. Reuse audio ONLY if proven complete (.done marker exists & no .part file left).
             val activePrefetch = pairedAudioPrefetchJob
             if (activePrefetch?.isActive == true) {
                 _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
                 activePrefetch.join()
             }
-            val prefetched = prefetchedAudioFile
-            if (prefetched != null && prefetched.exists() && prefetched.length() > 0L) {
+            if (isPairedAudioComplete(tempAudioFile)) {
                 audioDownloaded = true
-            } else if (tempAudioFile.exists() && tempAudioFile.length() > 0L) {
-                audioDownloaded = true
+            } else {
+                runCatching { getPairedAudioDoneFile().delete() }
             }
 
-            // 2. If not downloaded yet and prefetch didn't already fail, try direct HTTP.
+            // 2. If not complete yet and prefetch didn't already fail, try direct HTTP.
             if (!audioDownloaded && !pairedAudioPrefetchFailed) {
                 _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
-                audioDownloaded = downloadAudioDirectHttp(
+                val directOk = downloadAudioDirectHttp(
                     audioUrl = audioUrl,
                     tempAudioFile = tempAudioFile,
                     onPercent = { percent ->
@@ -1170,16 +1205,20 @@ class HttpDownloadJob(
                         )
                     },
                 )
+                if (directOk) {
+                    markPairedAudioComplete(tempAudioFile)
+                    audioDownloaded = isPairedAudioComplete(tempAudioFile)
+                }
             }
 
-            // 3. Fallback to sequential yt-dlp audio if direct HTTP failed or was incomplete.
+            // 3. Fallback to sequential yt-dlp audio (supports --continue to resume partial files).
             if (!audioDownloaded && canUseYtDlpAudioFallback()) {
                 val handler = YtDlpFallbackBridge.handler
                 val pageUrl = downloadItem.downloadPage
                 val audioFormatId = downloadItem.ytDlpAudioFormatId
                 if (handler != null && !pageUrl.isNullOrBlank() && !audioFormatId.isNullOrBlank()) {
                     _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
-                    runCatching { tempAudioFile.delete() }
+                    runCatching { getPairedAudioDoneFile().delete() }
                     coroutineScope {
                         val audioBytePoller = launch(Dispatchers.IO) {
                             while (true) {
@@ -1211,11 +1250,15 @@ class HttpDownloadJob(
                             audioBytePoller.cancel()
                         }
                     }
-                    audioDownloaded = tempAudioFile.exists() && tempAudioFile.length() > 0L
+                    val audioPartFile = File(tempAudioFile.parentFile, "${tempAudioFile.name}.part")
+                    if (tempAudioFile.exists() && tempAudioFile.length() > 0L && !audioPartFile.exists()) {
+                        markPairedAudioComplete(tempAudioFile)
+                    }
+                    audioDownloaded = isPairedAudioComplete(tempAudioFile)
                 }
             }
-            if (!audioDownloaded || !tempAudioFile.exists() || tempAudioFile.length() <= 0L) {
-                throw IllegalStateException("Audio download failed — refusing to save silent video as Completed")
+            if (!audioDownloaded || !isPairedAudioComplete(tempAudioFile)) {
+                throw IllegalStateException("Audio download incomplete or failed — refusing to save silent video as Completed")
             }
 
             _status.value = DownloadJobStatus.PreparingFile(null, label = "Merging video & audio...")
@@ -1278,6 +1321,7 @@ class HttpDownloadJob(
             runCatching {
                 tempAudioFile.delete()
                 File(tempAudioFile.parentFile, "${tempAudioFile.name}.part").delete()
+                getPairedAudioDoneFile().delete()
             }
             runCatching { tempMergedFile?.delete() }
         }

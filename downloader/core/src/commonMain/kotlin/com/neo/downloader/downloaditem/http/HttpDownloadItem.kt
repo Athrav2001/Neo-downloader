@@ -142,6 +142,8 @@ data class HttpDownloadItem(
                 pairedAudioExt = credentials.pairedAudioExt,
                 ytDlpFormatId = credentials.ytDlpFormatId,
                 ytDlpAudioFormatId = credentials.ytDlpAudioFormatId,
+                useYtDlpFallback = !credentials.ytDlpFormatId.isNullOrBlank() &&
+                    !credentials.downloadPage.isNullOrBlank(),
                 id = id,
                 folder = folder,
                 name = name,
@@ -203,5 +205,7 @@ fun HttpDownloadItem.withHttpCredentials(credentials: IHttpDownloadCredentials) 
     pairedAudioExt = credentials.pairedAudioExt
     ytDlpFormatId = credentials.ytDlpFormatId
     ytDlpAudioFormatId = credentials.ytDlpAudioFormatId
+    useYtDlpFallback = !credentials.ytDlpFormatId.isNullOrBlank() &&
+        !credentials.downloadPage.isNullOrBlank()
 }
 
