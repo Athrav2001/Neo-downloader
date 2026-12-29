@@ -129,6 +129,7 @@ class HttpDownloadJob(
         downloadItem.useYtDlpFallback = false
         pairedAudioPrefetchJob?.cancel()
         pairedAudioPrefetchJob = null
+        pairedAudioPrefetchFailed = false
         prefetchedAudioFile = null
         runCatching {
             val tempFile = getYtDlpTempFile()
@@ -760,6 +761,9 @@ class HttpDownloadJob(
     @Volatile
     private var prefetchedAudioFile: File? = null
 
+    @Volatile
+    private var pairedAudioPrefetchFailed = false
+
     private val ytDlpProcessId: String
         get() = "ndm_ytdlp_job_$id"
 
@@ -804,7 +808,7 @@ class HttpDownloadJob(
 
     private fun startPairedAudioPrefetchIfNeeded(targetScope: CoroutineScope) {
         val audioUrl = downloadItem.pairedAudioLink?.takeIf { it.isNotBlank() } ?: return
-        if (pairedAudioPrefetchJob?.isActive == true) return
+        if (pairedAudioPrefetchJob?.isActive == true || pairedAudioPrefetchFailed) return
         val existing = prefetchedAudioFile
         if (existing != null && existing.exists() && existing.length() > 0L) return
         val targetFile = getPairedAudioTempFile()
@@ -816,6 +820,8 @@ class HttpDownloadJob(
             )
             if (ok) {
                 prefetchedAudioFile = targetFile
+            } else {
+                pairedAudioPrefetchFailed = true
             }
         }
     }
@@ -1004,8 +1010,8 @@ class HttpDownloadJob(
                 audioDownloaded = true
             }
 
-            // 2. If not prefetched yet (or prefetch failed/truncated), try fast direct HTTP first.
-            if (!audioDownloaded) {
+            // 2. If not prefetched yet and prefetch didn't already fail, try fast direct HTTP first.
+            if (!audioDownloaded && !pairedAudioPrefetchFailed) {
                 _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
                 audioDownloaded = downloadAudioDirectHttp(
                     audioUrl = audioUrl,
@@ -1025,6 +1031,7 @@ class HttpDownloadJob(
                 val pageUrl = downloadItem.downloadPage
                 val audioFormatId = downloadItem.ytDlpAudioFormatId
                 if (handler != null && !pageUrl.isNullOrBlank() && !audioFormatId.isNullOrBlank()) {
+                    _status.value = DownloadJobStatus.PreparingFile(null, label = "Downloading audio...")
                     runCatching { tempAudioFile.delete() }
                     handler.downloadToFile(
                         pageUrl = pageUrl,
@@ -1103,6 +1110,7 @@ class HttpDownloadJob(
         } finally {
             prefetchedAudioFile = null
             pairedAudioPrefetchJob = null
+            pairedAudioPrefetchFailed = false
             runCatching { tempAudioFile.delete() }
             runCatching { tempMergedFile?.delete() }
         }
