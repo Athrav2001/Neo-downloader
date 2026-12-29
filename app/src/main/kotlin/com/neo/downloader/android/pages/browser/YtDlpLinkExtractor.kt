@@ -333,6 +333,8 @@ class YtDlpLinkExtractor(
             file.setWritable(false, false)
             file.setReadable(true, true)
             file.setWritable(true, true)
+            val domain = host.lowercase(Locale.US)
+            val includeSubdomains = if (domain.startsWith(".")) "TRUE" else "FALSE"
             val lines = buildList {
                 add("# Netscape HTTP Cookie File")
                 cookieHeader.split(';').forEach { pair ->
@@ -341,10 +343,10 @@ class YtDlpLinkExtractor(
                     val name = pair.substring(0, idx).trim()
                     val value = pair.substring(idx + 1).trim()
                     if (name.isNotEmpty() &&
-                        name.none { it == '\r' || it == '\n' || it == '\t' } &&
+                        name.none { it == '\r' || it == '\n' || it == '\t' || it == ' ' } &&
                         value.none { it == '\r' || it == '\n' || it == '\t' }
                     ) {
-                        add("$host\tTRUE\t/\t${if (secure) "TRUE" else "FALSE"}\t0\t$name\t$value")
+                        add("$domain\t$includeSubdomains\t/\t${if (secure) "TRUE" else "FALSE"}\t0\t$name\t$value")
                     }
                 }
             }
@@ -352,7 +354,7 @@ class YtDlpLinkExtractor(
                 file.delete()
                 return@runCatching null
             }
-            file.writeText(lines.joinToString("\n"))
+            file.writeText(lines.joinToString("\n", postfix = "\n"))
             file
         }.getOrNull()
     }
