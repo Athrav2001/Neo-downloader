@@ -46,6 +46,7 @@ fun DownloadList(
 
     val isInSelectMode = selectionList.isNotEmpty()
     val activeItems = downloadList.filterIsInstance<ProcessingDownloadItemState>()
+    val completedCount = downloadList.size - activeItems.size
     BackHandler(
         isInSelectMode
     ) {
@@ -57,20 +58,20 @@ fun DownloadList(
             modifier = modifier,
             contentPadding = contentPadding
         ) {
-            if (activeItems.isNotEmpty()) {
-                item(key = "story_studio_active_now_carousel") {
-                    ActiveNowCarousel(
-                        activeItems = activeItems,
-                        onItemClicked = { item ->
-                            if (isInSelectMode) {
-                                val wasInSelections = item.id in selectionList
-                                onItemSelectionChange(item.id, !wasInSelections)
-                            } else {
-                                onItemClicked(item)
-                            }
-                        },
-                    )
-                }
+            item(key = "story_studio_active_now_carousel") {
+                ActiveNowCarousel(
+                    activeItems = activeItems,
+                    totalCount = downloadList.size,
+                    completedCount = completedCount,
+                    onItemClicked = { item ->
+                        if (isInSelectMode) {
+                            val wasInSelections = item.id in selectionList
+                            onItemSelectionChange(item.id, !wasInSelections)
+                        } else {
+                            onItemClicked(item)
+                        }
+                    },
+                )
             }
             itemsIndexed(
                 items = downloadList,

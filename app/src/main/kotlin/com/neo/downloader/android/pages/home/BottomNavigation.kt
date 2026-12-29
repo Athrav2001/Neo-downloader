@@ -165,6 +165,7 @@ private fun BottonNavigationItem(
     iconSize: androidx.compose.ui.unit.Dp = BottomNavigationConstants.DEFAULT_ICON_SIZE.dp,
 ) {
     val pillShape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+    val contentTint = if (isSelected) myColors.onPrimary else myColors.onSurface
     Box(
         modifier = modifier
             .padding(horizontal = 2.dp, vertical = 2.dp)
@@ -173,17 +174,29 @@ private fun BottonNavigationItem(
         contentAlignment = Alignment.Center,
     ) {
         BottomNavigationSelectedIndicator(isSelected)
-        Box(
+        Row(
             modifier = Modifier
-                .size(48.dp),
-            contentAlignment = Alignment.Center,
+                .height(48.dp)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
         ) {
             MyIcon(
                 icon = icon,
                 contentDescription = contentDescription.rememberString(),
                 modifier = Modifier.size(iconSize),
-                tint = if (isSelected) myColors.onPrimary else myColors.onSurface,
+                tint = contentTint,
             )
+            if (isSelected) {
+                Spacer(Modifier.width(6.dp))
+                com.neo.downloader.shared.ui.widget.Text(
+                    text = contentDescription.rememberString(),
+                    color = contentTint,
+                    fontSize = com.neo.downloader.shared.util.ui.theme.myTextSizes.xs,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

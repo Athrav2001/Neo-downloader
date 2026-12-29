@@ -1958,17 +1958,23 @@ fun AddressField(
             },
         )
     } else {
+        val pillShape = RoundedCornerShape(999.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(mySpacings.thumbSize)
-                .clip(myShapes.defaultRounded)
-                .background(myColors.onSurface / 0.05f)
+                .heightIn(min = 48.dp)
+                .clip(pillShape)
+                .border(
+                    1.dp,
+                    if (myColors.isLight) myColors.onSurface / 0.12f else myColors.primary / 0.30f,
+                    pillShape,
+                )
+                .background(myColors.background)
                 .clickable {
                     isEditing = true
                 }
-                .padding(horizontal = 16.dp)
-                .padding(vertical = 8.dp),
+                .padding(horizontal = 18.dp)
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (currentPageIcon != null) {

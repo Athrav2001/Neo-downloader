@@ -47,11 +47,11 @@ import com.neo.downloader.shared.util.ui.theme.myTextSizes
 @Composable
 fun ActiveNowCarousel(
     activeItems: List<ProcessingDownloadItemState>,
+    totalCount: Int = activeItems.size,
+    completedCount: Int = 0,
     onItemClicked: (IDownloadItemState) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (activeItems.isEmpty()) return
-
     val speedUnit = LocalSpeedUnit.current
     val totalSpeed = activeItems.sumOf { item ->
         if (item.status is DownloadJobStatus.Downloading || item.status is DownloadJobStatus.Resuming) {
@@ -64,46 +64,148 @@ fun ActiveNowCarousel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 10.dp),
+            .padding(top = 6.dp, bottom = 8.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "ACTIVE NOW · ${activeItems.size}",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = myColors.onBackground / 0.62f,
-                maxLines = 1,
-            )
-            if (totalSpeed > 0L) {
+        if (activeItems.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
                 Text(
-                    text = convertPositiveSpeedToHumanReadable(totalSpeed, speedUnit),
-                    fontSize = 12.sp,
+                    text = "ACTIVE NOW · ${activeItems.size}",
+                    fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = myColors.primary,
+                    color = myColors.onBackground / 0.62f,
                     maxLines = 1,
                 )
+                if (totalSpeed > 0L) {
+                    Text(
+                        text = convertPositiveSpeedToHumanReadable(totalSpeed, speedUnit),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = myColors.primary,
+                        maxLines = 1,
+                    )
+                }
+            }
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(
+                    items = activeItems,
+                    key = { "active_card_${it.id}" },
+                ) { item ->
+                    ActiveNowCard(
+                        item = item,
+                        onClick = { onItemClicked(item) },
+                    )
+                }
+            }
+        } else {
+            // Story Studio idle hero card so the home screen looks unmistakably redesigned even with 0 active items.
+            val heroShape = RoundedCornerShape(28.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(heroShape)
+                    .border(
+                        1.dp,
+                        if (myColors.isLight) myColors.primary.copy(alpha = 0.22f) else myColors.primary.copy(alpha = 0.34f),
+                        heroShape,
+                    )
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                myColors.primary.copy(alpha = if (myColors.isLight) 0.10f else 0.16f),
+                                myColors.surface,
+                            )
+                        )
+                    )
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val trackColor = myColors.onSurface / 0.12f
+                    val ringColor = if (completedCount > 0) myColors.success else myColors.primary
+                    Canvas(modifier = Modifier.size(48.dp)) {
+                        val strokeWidth = 4.5.dp.toPx()
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                        )
+                        drawArc(
+                            color = ringColor,
+                            startAngle = -90f,
+                            sweepAngle = if (totalCount > 0) (completedCount.toFloat() / totalCount) * 360f else 90f,
+                            useCenter = false,
+                            style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
+                        )
+                    }
+                    Text(
+                        text = "$completedCount",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ringColor,
+                        maxLines = 1,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (totalCount == 0) "Studio Ready" else "All Caught Up",
+                        fontSize = myTextSizes.base,
+                        fontWeight = FontWeight.Bold,
+                        color = myColors.onSurface,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (totalCount == 0) {
+                            "Tap + or Browser to grab media"
+                        } else {
+                            "$completedCount saved · Ready for new links"
+                        },
+                        fontSize = 11.sp,
+                        color = myColors.onSurface / 0.65f,
+                        maxLines = 1,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(myColors.primary.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "IDLE",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = myColors.primary,
+                        maxLines = 1,
+                    )
+                }
             }
         }
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            items(
-                items = activeItems,
-                key = { "active_card_${it.id}" },
-            ) { item ->
-                ActiveNowCard(
-                    item = item,
-                    onClick = { onItemClicked(item) },
-                )
-            }
-        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "MEDIA LIBRARY",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = myColors.onBackground / 0.58f,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
     }
 }
 
