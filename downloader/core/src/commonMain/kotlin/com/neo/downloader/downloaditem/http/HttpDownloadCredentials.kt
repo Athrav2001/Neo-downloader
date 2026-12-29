@@ -22,6 +22,7 @@ data class HttpDownloadCredentials(
     override val ytDlpFormatId: String? = null,
     override val ytDlpAudioFormatId: String? = null,
     override val ytDlpUsedCookies: Boolean = false,
+    override val ytDlpInfoJsonPath: String? = null,
 ) : IHttpDownloadCredentials {
     override fun validateCredentials() {
         validate(this)
@@ -59,6 +60,7 @@ data class HttpDownloadCredentials(
                         ytDlpFormatId = ytDlpFormatId,
                         ytDlpAudioFormatId = ytDlpAudioFormatId,
                         ytDlpUsedCookies = ytDlpUsedCookies,
+                        ytDlpInfoJsonPath = ytDlpInfoJsonPath,
                     )
                 }
             }
@@ -86,4 +88,6 @@ interface IHttpDownloadCredentials : IHttpBasedDownloadCredentials {
         get() = null
     val ytDlpUsedCookies: Boolean
         get() = false
+    val ytDlpInfoJsonPath: String?
+        get() = null
 }

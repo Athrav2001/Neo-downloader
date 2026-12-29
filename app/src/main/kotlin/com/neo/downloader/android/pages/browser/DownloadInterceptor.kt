@@ -41,6 +41,7 @@ data class GrabberDetectedItem(
     val ytDlpFormatId: String? = null,
     val ytDlpAudioFormatId: String? = null,
     val ytDlpUsedCookies: Boolean = false,
+    val ytDlpInfoJsonPath: String? = null,
     val vcodec: String? = null,
     val acodec: String? = null,
 ) {
@@ -807,6 +808,7 @@ class DownloadInterceptor(
                 ytDlpFormatId = if (isYtDlp) detectedItem?.ytDlpFormatId else null,
                 ytDlpAudioFormatId = if (isYtDlp && includePairedAudio) detectedItem?.ytDlpAudioFormatId else null,
                 ytDlpUsedCookies = if (isYtDlp) (detectedItem?.ytDlpUsedCookies == true) else false,
+                ytDlpInfoJsonPath = if (isYtDlp) detectedItem?.ytDlpInfoJsonPath else null,
             )
         }
     }

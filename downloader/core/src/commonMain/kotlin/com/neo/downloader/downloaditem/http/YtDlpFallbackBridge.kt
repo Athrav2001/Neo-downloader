@@ -11,6 +11,7 @@ interface YtDlpFallbackHandler {
         processId: String,
         headers: Map<String, String>? = null,
         preferCookies: Boolean = false,
+        infoJsonPath: String? = null,
         onProgress: (percent: Float) -> Unit,
     )
 

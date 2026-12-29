@@ -144,7 +144,11 @@ class YtDlpLinkExtractor(
                         }
                     }
 
-                    fun parseResult(rawJson: String, usedCookies: Boolean): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
+                    fun parseResult(
+                        rawJson: String,
+                        usedCookies: Boolean,
+                        infoJsonPath: String? = null,
+                    ): Pair<YtDlpVideoInfo, YtDlpExtractionResult> {
                         val rawInfo = json.decodeFromString<YtDlpVideoInfo>(rawJson)
                         val info = if (!rawInfo.formats.isNullOrEmpty() || !rawInfo.url.isNullOrBlank()) {
                             rawInfo
@@ -158,6 +162,7 @@ class YtDlpLinkExtractor(
                             fallbackUserAgent = userAgent,
                             fallbackCookie = cookieHeader,
                             usedCookies = usedCookies,
+                            infoJsonPath = infoJsonPath,
                         )
                         return info to mapped
                     }
@@ -173,12 +178,31 @@ class YtDlpLinkExtractor(
                             .orEmpty()
                     }
 
+                    fun savePrivateInfoJson(rawJson: String): String? {
+                        return runCatching {
+                            val dir = File(context.cacheDir, "ytdlp_info")
+                            if (!dir.exists()) dir.mkdirs()
+                            val file = File.createTempFile("ytdlp_info_", ".json", dir)
+                            file.setReadable(false, false)
+                            file.setWritable(false, false)
+                            file.setReadable(true, true)
+                            file.setWritable(true, true)
+                            file.writeText(rawJson)
+                            file.absolutePath
+                        }.getOrNull()
+                    }
+
                     // Try public extraction first on YouTube (much faster, avoids slow cookie-bound JS clients).
                     val publicStartMs = System.currentTimeMillis()
                     var usedCookiesForResult = !isYt && cookieFile != null
                     phaseLabel.set(if (isYt) "Extracting (public)" else "Extracting (with cookies)")
                     onStatus("${phaseLabel.get()}...")
                     var response = runWithAutoRepair(useCookies = usedCookiesForResult)
+                    val publicElapsedMs = System.currentTimeMillis() - publicStartMs
+                    android.util.Log.d(
+                        "YtDlpExtractor",
+                        "phase=${if (usedCookiesForResult) "cookies-initial" else "public"} elapsed=${publicElapsedMs}ms exit=${response.exitCode} outBytes=${response.out.length} url=$pageUrl",
+                    )
                     if (timedOut.get()) {
                         throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
                     }
@@ -194,7 +218,8 @@ class YtDlpLinkExtractor(
                     var parsed = rawJson.takeIf { it.isNotEmpty() }?.let {
                         runCatching { parseResult(it, usedCookiesForResult) }.getOrNull()
                     }
-                    val publicElapsedSec = ((System.currentTimeMillis() - publicStartMs) / 1000L).coerceAtLeast(1L)
+                    val publicElapsedSec = (publicElapsedMs / 1000L).coerceAtLeast(1L)
+                    var cookieElapsedMs = 0L
                     if ((rawJson.isEmpty() || parsed == null || parsed.second.candidates.isEmpty()) &&
                         isYt &&
                         cookieFile != null &&
@@ -204,7 +229,13 @@ class YtDlpLinkExtractor(
                         usedCookiesForResult = true
                         phaseLabel.set("Public failed (${publicElapsedSec}s) — retrying with cookies")
                         onStatus("${phaseLabel.get()}...")
+                        val cookieStartMs = System.currentTimeMillis()
                         response = runWithAutoRepair(useCookies = true)
+                        cookieElapsedMs = System.currentTimeMillis() - cookieStartMs
+                        android.util.Log.d(
+                            "YtDlpExtractor",
+                            "phase=cookie-retry elapsed=${cookieElapsedMs}ms exit=${response.exitCode} outBytes=${response.out.length} url=$pageUrl",
+                        )
                         if (timedOut.get()) {
                             throw IllegalStateException("yt-dlp extraction timed out after ${TOTAL_EXTRACT_DEADLINE_MS / 1000}s")
                         }
@@ -214,14 +245,26 @@ class YtDlpLinkExtractor(
                         }
                     }
 
+                    val totalElapsedMs = System.currentTimeMillis() - startedAtMs
+                    android.util.Log.d(
+                        "YtDlpExtractor",
+                        "phase=total elapsed=${totalElapsedMs}ms public=${publicElapsedMs}ms cookieRetry=${cookieElapsedMs}ms usedCookies=$usedCookiesForResult",
+                    )
+
                     if (rawJson.isEmpty()) {
                         val err = pickUsefulStderr(response.err)
                         throw IllegalStateException(
                             err.ifBlank { "No downloadable links found by yt-dlp." }
                         )
                     }
-                    val (info, mapped) = parsed ?: parseResult(rawJson, usedCookiesForResult)
+                    val savedInfoPath = savePrivateInfoJson(rawJson)
+                    val (info, mapped) = if (savedInfoPath != null) {
+                        parseResult(rawJson, usedCookiesForResult, infoJsonPath = savedInfoPath)
+                    } else {
+                        parsed ?: parseResult(rawJson, usedCookiesForResult)
+                    }
                     if (mapped.candidates.isEmpty()) {
+                        savedInfoPath?.let { runCatching { File(it).delete() } }
                         val formatsCount = info.formats?.size ?: 0
                         val stderrHint = pickUsefulStderr(response.err)
                         val detail = buildString {
@@ -246,6 +289,7 @@ class YtDlpLinkExtractor(
         fallbackUserAgent: String?,
         fallbackCookie: String?,
         usedCookies: Boolean = false,
+        infoJsonPath: String? = null,
     ): YtDlpExtractionResult {
         val rawTitle = (info.title ?: info.fullTitle)?.trim().orEmpty()
         val title = sanitizeDisplayTitle(rawTitle).ifBlank { "video" }
@@ -386,6 +430,7 @@ class YtDlpLinkExtractor(
                     ytDlpFormatId = format.formatId?.takeIf { it.isNotBlank() },
                     ytDlpAudioFormatId = pairedAudio?.formatId,
                     ytDlpUsedCookies = usedCookies,
+                    ytDlpInfoJsonPath = infoJsonPath,
                     vcodec = format.vcodec?.takeIf { !it.equals("none", ignoreCase = true) },
                     acodec = (if (effectiveHasAudio) format.acodec else pairedAudio?.acodec)
                         ?.takeIf { !it.equals("none", ignoreCase = true) },
@@ -422,6 +467,7 @@ class YtDlpLinkExtractor(
                         hasAudio = true,
                         groupTitle = title,
                         ytDlpUsedCookies = usedCookies,
+                        ytDlpInfoJsonPath = infoJsonPath,
                         vcodec = info.vcodec?.takeIf { !it.equals("none", ignoreCase = true) },
                         acodec = info.acodec?.takeIf { !it.equals("none", ignoreCase = true) },
                     ),

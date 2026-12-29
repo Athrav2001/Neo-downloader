@@ -183,12 +183,17 @@ class AndroidYtDlpFallbackHandler(
         processId: String,
         headers: Map<String, String>?,
         preferCookies: Boolean,
+        infoJsonPath: String?,
         onProgress: (percent: Float) -> Unit,
     ): Unit = withContext(Dispatchers.IO) {
         YtDlpRuntime.ensureInitialized(context)
         outputFile.parentFile?.mkdirs()
 
         val isYt = isYouTubeUrl(pageUrl)
+        val infoJsonFile = infoJsonPath
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.exists() && it.isFile && it.length() > 0L }
         val cookieHeaderFromMap = headers
             ?.entries
             ?.firstOrNull { it.key.equals("Cookie", ignoreCase = true) }
@@ -204,8 +209,16 @@ class AndroidYtDlpFallbackHandler(
             cookieHeader = effectiveCookieHeader,
         )
 
-        fun buildRequest(useCookies: Boolean): YoutubeDLRequest {
-            return YoutubeDLRequest(pageUrl).apply {
+        fun buildRequest(
+            useCookies: Boolean,
+            useInfoJson: Boolean,
+        ): YoutubeDLRequest {
+            val request = if (useInfoJson && infoJsonFile != null) {
+                YoutubeDLRequest(emptyList())
+            } else {
+                YoutubeDLRequest(pageUrl)
+            }
+            return request.apply {
                 addOption("--no-playlist")
                 addOption("--no-warnings")
                 addOption("--newline")
@@ -215,6 +228,9 @@ class AndroidYtDlpFallbackHandler(
                 addOption("--fragment-retries", "3")
                 addOption("--socket-timeout", "15")
                 addOption("--http-chunk-size", "10M")
+                if (useInfoJson && infoJsonFile != null) {
+                    addOption("--load-info-json", infoJsonFile.absolutePath)
+                }
                 if (!formatId.isNullOrBlank()) {
                     addOption("-f", formatId)
                 }
@@ -244,8 +260,11 @@ class AndroidYtDlpFallbackHandler(
             }
         }
 
-        suspend fun executeOnce(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
-            val request = buildRequest(useCookies)
+        suspend fun executeOnce(
+            useCookies: Boolean,
+            useInfoJson: Boolean,
+        ): com.yausername.youtubedl_android.YoutubeDLResponse {
+            val request = buildRequest(useCookies = useCookies, useInfoJson = useInfoJson)
             val startedAt = System.currentTimeMillis()
             val lastActivityMs = java.util.concurrent.atomic.AtomicLong(startedAt)
             val timedOutReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -314,14 +333,16 @@ class AndroidYtDlpFallbackHandler(
         }
 
         try {
+            var usedInfoJson = infoJsonFile != null
             var usedCookies = preferCookies && cookieFile != null
+            val attemptStartMs = System.currentTimeMillis()
             var response = try {
-                executeOnce(usedCookies)
+                executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
             } catch (e: Exception) {
                 val msg = e.message.orEmpty()
                 if ("ZipImportError" in msg || "bad local file header" in msg) {
                     YtDlpRuntime.repairCorruptedBinary(context)
-                    executeOnce(usedCookies)
+                    executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
                 } else {
                     throw e
                 }
@@ -330,25 +351,48 @@ class AndroidYtDlpFallbackHandler(
                 ("ZipImportError" in response.err || "bad local file header" in response.err)
             ) {
                 YtDlpRuntime.repairCorruptedBinary(context)
-                response = executeOnce(usedCookies)
+                response = executeOnce(useCookies = usedCookies, useInfoJson = usedInfoJson)
             }
+            android.util.Log.d(
+                "YtDlpDownload",
+                "phase=primary elapsed=${System.currentTimeMillis() - attemptStartMs}ms usedInfoJson=$usedInfoJson usedCookies=$usedCookies exit=${response.exitCode} format=${formatId.orEmpty()}",
+            )
 
-            // Exactly ONE controlled cookie-backed retry on HTTP 403 if the first attempt was cookie-less.
-            var retriedWithCookies = false
+            // If cached info JSON expired or returned HTTP 403, do ONE fresh extraction retry with cookie context.
+            var retriedFresh = false
             if (response.exitCode != 0 &&
+                usedInfoJson &&
+                isHttp403Failure("${response.err}\n${response.out}")
+            ) {
+                retriedFresh = true
+                usedInfoJson = false
+                usedCookies = preferCookies && cookieFile != null || cookieFile != null
+                val retryStartMs = System.currentTimeMillis()
+                response = executeOnce(useCookies = usedCookies, useInfoJson = false)
+                android.util.Log.d(
+                    "YtDlpDownload",
+                    "phase=fresh-retry-403 elapsed=${System.currentTimeMillis() - retryStartMs}ms usedCookies=$usedCookies exit=${response.exitCode} format=${formatId.orEmpty()}",
+                )
+            } else if (response.exitCode != 0 &&
                 !usedCookies &&
                 cookieFile != null &&
                 isHttp403Failure("${response.err}\n${response.out}")
             ) {
-                retriedWithCookies = true
+                // Exactly ONE controlled cookie-backed retry on HTTP 403 if the first attempt was cookie-less.
+                retriedFresh = true
                 usedCookies = true
-                response = executeOnce(useCookies = true)
+                val retryStartMs = System.currentTimeMillis()
+                response = executeOnce(useCookies = true, useInfoJson = false)
+                android.util.Log.d(
+                    "YtDlpDownload",
+                    "phase=cookie-retry-403 elapsed=${System.currentTimeMillis() - retryStartMs}ms exit=${response.exitCode} format=${formatId.orEmpty()}",
+                )
             }
 
             if (response.exitCode != 0) {
                 val errLine = pickErrorLine(response)
-                val prefix = if (retriedWithCookies && isHttp403Failure("${response.err}\n${response.out}")) {
-                    "HTTP 403 after cookie retry: "
+                val prefix = if (retriedFresh && isHttp403Failure("${response.err}\n${response.out}")) {
+                    "HTTP 403 after retry: "
                 } else {
                     ""
                 }
