@@ -785,7 +785,7 @@ class HttpDownloadJob(
                 saveState()
                 cancelDownloadScope()
                 stopAllParts()
-                destination.onAllFilePartsRemoved()
+                destination.releaseFileHandle()
                 createAndInitializeDownloadScope()
             }
             newScopeResult.getOrNull()?.let { newScope ->
@@ -800,7 +800,7 @@ class HttpDownloadJob(
         val formatId = downloadItem.ytDlpFormatId?.takeIf { it.isNotBlank() } ?: return
         onDownloadResuming()
         try {
-            destination.onAllFilePartsRemoved()
+            destination.releaseFileHandle()
             val outFile = destination.outputFile
             val parent = outFile.parentFile
             if (parent != null && !parent.exists()) {
