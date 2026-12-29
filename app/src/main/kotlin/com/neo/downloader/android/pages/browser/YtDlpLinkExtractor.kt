@@ -656,6 +656,8 @@ private data class YtDlpVideoInfo(
     val url: String? = null,
     val ext: String? = null,
     val height: Int? = null,
+    val vcodec: String? = null,
+    val acodec: String? = null,
     @SerialName("filesize") val fileSize: Long? = null,
     @SerialName("filesize_approx") val fileSizeApproximate: Long? = null,
     @SerialName("http_headers") val httpHeaders: Map<String, String>? = null,
