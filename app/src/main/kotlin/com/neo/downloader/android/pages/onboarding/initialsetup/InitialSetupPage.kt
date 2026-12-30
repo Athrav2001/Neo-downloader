@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,13 +72,14 @@ fun InitialSetupPage(
             }
         },
         content = {
-            Column {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+            ) {
                 Column(
                     Modifier
                         .weight(1f)
                         .wrapContentHeight()
                 ) {
-                    Spacer(Modifier.height(mySpacings.largeSpace))
                     Spacer(Modifier.height(mySpacings.largeSpace))
                     Text(
                         text = myStringResource(Res.string.welcome),
@@ -96,8 +100,8 @@ fun InitialSetupPage(
                 }
                 Column(
                     Modifier
-                        .weight(1f)
-                        .wrapContentHeight(Alignment.Bottom)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
                         .padding(vertical = mySpacings.largeSpace),
                     verticalArrangement = Arrangement.spacedBy(mySpacings.largeSpace),
                 ) {

@@ -57,6 +57,9 @@ class HttpDownloadJob(
     var supportsConcurrent: Boolean? = null
         private set
 
+    val supportsResume: Boolean?
+        get() = if (downloadItem.useYtDlpFallback) true else supportsConcurrent
+
     var serverLastModified: Long? = null
         private set
 

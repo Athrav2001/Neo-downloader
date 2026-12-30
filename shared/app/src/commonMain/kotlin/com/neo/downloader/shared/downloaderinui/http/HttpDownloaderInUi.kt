@@ -136,7 +136,7 @@ class HttpDownloaderInUi(
                 )
             },
             speed = props.speed,
-            supportResume = downloadJob.supportsConcurrent,
+            supportResume = downloadJob.supportsResume,
             downloadLink = downloadItem.link,
             isWaiting = props.isWaiting,
         )
