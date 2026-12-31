@@ -88,8 +88,14 @@ class WebViewRegistry(
             val webView = this
             webView.settings.javaScriptEnabled = true
             webView.settings.domStorageEnabled = true
+            webView.settings.databaseEnabled = true
+            webView.settings.useWideViewPort = true
+            webView.settings.loadWithOverviewMode = true
             webView.settings.setSupportZoom(true)
-            webView.settings.builtInZoomControls = false
+            webView.settings.builtInZoomControls = true
+            webView.settings.displayZoomControls = false
+            webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
+            webView.settings.offscreenPreRaster = true
             webView.settings.setSupportMultipleWindows(true)
             webView.settings.javaScriptCanOpenWindowsAutomatically = true
             webView.settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -99,6 +105,7 @@ class WebViewRegistry(
             webView.settings.allowFileAccessFromFileURLs = false
             webView.settings.allowUniversalAccessFromFileURLs = false
             webView.settings.mediaPlaybackRequiresUserGesture = false
+            webView.setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
             applyUserAgent(webView, browserComponent.getEffectiveUserAgent())
@@ -201,19 +208,16 @@ class NDMWebViewClient(
     private var currentPageUrl: String? = null
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-        if (request != null && isAdBlockEnabled()) {
+        if (request == null) return super.shouldInterceptRequest(view, request)
+        val requestUrlString = request.url?.toString().orEmpty()
+        if (isAdBlockEnabled()) {
             if (request.isForMainFrame) {
                 return super.shouldInterceptRequest(view, request)
             }
-            val requestUrlString = request.url.toString()
             val ndmWebView = view as? NDMWebView
-            val tabUrl = ndmWebView?.tabId
-                ?.let { browserComponent.getTabById(it)?.tabState?.lastLoadedUrl }
-                ?.takeIf { it.isNotBlank() }
             val pageUrlFromHeaders = request.requestHeaders["Referer"]?.takeIf { it.isNotBlank() }
-                ?: ndmWebView?.openedBy?.takeIf { it.isNotBlank() }
-                ?: tabUrl
                 ?: currentPageUrl?.takeIf { it.isNotBlank() }
+                ?: ndmWebView?.openedBy?.takeIf { it.isNotBlank() }
             if (isCriticalBrowsingRequest(requestUrlString, pageUrlFromHeaders)) {
                 return super.shouldInterceptRequest(view, request)
             }
@@ -227,23 +231,24 @@ class NDMWebViewClient(
                 return EMPTY_RESPONSE
             }
         }
-        if (request != null) {
-            val requestUrl = request.url?.toString()
+        if (requestUrlString.isNotBlank() && !isStaticNonMediaAsset(requestUrlString)) {
             val referer = request.requestHeaders["Referer"]
             val ndmWebView = view as? NDMWebView
-            val tab = ndmWebView?.tabId?.let { browserComponent.getTabById(it) }
+            val tabId = ndmWebView?.tabId
+            val headers = request.requestHeaders
             scope.launch(Dispatchers.Default) {
                 requestInterceptor.interceptRequest(
                     NDMWebRequest(
-                        url = request.url.toString(),
-                        headers = request.requestHeaders,
+                        url = requestUrlString,
+                        headers = headers,
                         page = referer,
                     )
                 )
-                if (tab != null && requestUrl != null) {
+                val tab = tabId?.let { browserComponent.getTabById(it) }
+                if (tab != null) {
                     requestInterceptor.onDetectedLinks(
-                        urls = listOf(requestUrl),
-                        userAgent = request.requestHeaders["User-Agent"],
+                        urls = listOf(requestUrlString),
+                        userAgent = headers["User-Agent"],
                         page = referer,
                         tab = tab,
                     )
@@ -251,6 +256,11 @@ class NDMWebViewClient(
             }
         }
         return super.shouldInterceptRequest(view, request)
+    }
+
+    private fun isStaticNonMediaAsset(url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#').lowercase(java.util.Locale.US)
+        return STATIC_ASSET_EXTENSIONS.any { path.endsWith(it) }
     }
 
     private fun isCriticalBrowsingRequest(
@@ -331,6 +341,7 @@ class NDMWebViewClient(
                 view.evaluateJavascript(YOUTUBE_AD_CLEANER_SCRIPT, null)
             }
         }
+        runCatching { CookieManager.getInstance().flush() }
         browserComponent.onTabPageFinished(
             tabId = (view as? NDMWebView)?.tabId,
             url = view.url ?: url,
@@ -382,6 +393,11 @@ class NDMWebViewClient(
     }
 
     companion object {
+        private val STATIC_ASSET_EXTENSIONS = arrayOf(
+            ".css", ".js", ".mjs", ".map",
+            ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".avif",
+            ".woff", ".woff2", ".ttf", ".otf", ".eot",
+        )
         private val GOOGLE_DOMAIN_REGEX = Regex("""^(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2})?$""")
         private val EMPTY_RESPONSE = WebResourceResponse(
             "text/plain",
@@ -410,9 +426,10 @@ class NDMWebViewClient(
               ].join(',') + '{display:none!important;}';
               (document.head || document.documentElement).appendChild(style);
               setInterval(function() {
+                if (document.hidden) return;
                 const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
                 if (skip) skip.click();
-              }, 800);
+              }, 1200);
             })();
         """
 
