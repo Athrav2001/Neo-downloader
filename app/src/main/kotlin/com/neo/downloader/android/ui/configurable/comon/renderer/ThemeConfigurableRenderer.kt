@@ -46,80 +46,73 @@ object ThemeConfigurableRenderer : ConfigurableRenderer<ThemeConfigurable> {
         val value by cfg.stateFlow.collectAsState()
         val setValue = cfg::set
         val enabled = isConfigEnabled()
-        var isOpened by remember { mutableStateOf(false) }
-        val onDismiss = {
-            isOpened = false
-        }
-        ConfigTemplate(
+        val rows = remember(cfg.possibleValues) { cfg.possibleValues.chunked(2) }
+        androidx.compose.foundation.layout.Column(
             modifier = configurableUiProps.modifier
-                .clickable {
-                    isOpened = true
+                .padding(configurableUiProps.itemPaddingValues)
+                .ifThen(!enabled) {
+                    alpha(0.5f)
                 }
-                .padding(configurableUiProps.itemPaddingValues),
-            title = {
-                TitleAndDescription(cfg, true)
-            },
-            value = {
+        ) {
+            TitleAndDescription(cfg, true)
+            Spacer(Modifier.size(10.dp))
+            rows.forEachIndexed { rowIndex, rowItems ->
+                if (rowIndex > 0) {
+                    Spacer(Modifier.size(8.dp))
+                }
                 Row(
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.ifThen(!enabled) {
-                        alpha(0.5f)
-                    }
                 ) {
-                    Spacer(
-                        Modifier
-                            .clip(CircleShape)
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(myColors.primaryGradientColors),
-                                CircleShape
+                    rowItems.forEach { option ->
+                        val isSelected = option == value
+                        val cardShape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+                        val borderColor = if (isSelected) {
+                            myColors.primary
+                        } else {
+                            myColors.onSurface.copy(alpha = 0.12f)
+                        }
+                        val bgColor = if (isSelected) {
+                            myColors.primary.copy(alpha = if (myColors.isLight) 0.10f else 0.14f)
+                        } else {
+                            myColors.surface
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(cardShape)
+                                .border(if (isSelected) 1.5.dp else 1.dp, borderColor, cardShape)
+                                .background(bgColor)
+                                .clickable(enabled = enabled) { setValue(option) }
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                        ) {
+                            Spacer(
+                                Modifier
+                                    .size(18.dp)
+                                    .clip(CircleShape)
+                                    .border(1.dp, myColors.onSurface.copy(alpha = 0.25f), CircleShape)
+                                    .background(option.color)
                             )
-                            .padding(1.dp)
-                            .background(
-                                value.color,
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = cfg.describe(option).rememberString(),
+                                maxLines = 1,
+                                fontWeight = if (isSelected) {
+                                    androidx.compose.ui.text.font.FontWeight.Bold
+                                } else {
+                                    androidx.compose.ui.text.font.FontWeight.Medium
+                                },
+                                color = if (isSelected) myColors.primary else myColors.onSurface,
                             )
-                            .size(16.dp)
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    NextIcon()
+                        }
+                    }
+                    if (rowItems.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
-        )
-        RenderSpinnerInSheet(
-            title = cfg.title,
-            onDismiss = onDismiss,
-            isOpened = isOpened,
-            possibleValues = cfg.possibleValues,
-            value = value,
-            onSelect = {
-                setValue(it)
-            },
-            valueToString = cfg.valueToString,
-            render = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.ifThen(!enabled) {
-                        alpha(0.5f)
-                    }
-                ) {
-                    Spacer(
-                        Modifier
-                            .clip(CircleShape)
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(myColors.primaryGradientColors),
-                                CircleShape
-                            )
-                            .padding(1.dp)
-                            .background(
-                                it.color,
-                            )
-                            .size(16.dp)
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Text(cfg.describe(it).rememberString())
-                }
-            })
+        }
     }
 
 }

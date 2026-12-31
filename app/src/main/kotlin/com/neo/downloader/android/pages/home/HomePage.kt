@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -131,11 +133,13 @@ fun HomePage(component: HomeComponent) {
 
                     is BaseHomeComponent.Effects.Common.ScrollToDownloadItem -> {
                         val id = effect.downloadId
-                        val positionOrNull = downloadList
+                        val rawPosition = downloadList
                             .indexOfFirst { it.id == id }
                             .takeIf { it != -1 }
+                        val headerOffset = 1
 
-                        positionOrNull?.let { index ->
+                        rawPosition?.let { rawIndex ->
+                            val index = rawIndex + headerOffset
                             if (effect.skipIfVisible) {
                                 val isVisible = lazyListState.layoutInfo.visibleItemsInfo.any {
                                     it.index == index
@@ -182,8 +186,115 @@ fun HomePage(component: HomeComponent) {
                             )
                         )
                         .statusBarsPadding()
-                        .padding(horizontal = mySpacings.largeSpace),
-                    headerTitle = {}
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    headerTitle = {
+                        val isSearching by component.isShowingSearch.collectAsState()
+                        val activeCount = downloadList.count {
+                            it is com.neo.downloader.monitor.ProcessingDownloadItemState &&
+                                it.status is com.neo.downloader.downloaditem.DownloadJobStatus.IsActive
+                        }
+                        if (isSearching) {
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                            ) {
+                                com.neo.downloader.shared.ui.widget.MyTextField(
+                                    text = component.filterState.textToSearch,
+                                    onTextChange = { component.filterState.textToSearch = it },
+                                    placeholder = "Search downloads…",
+                                    shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .border(1.dp, myColors.onSurface.copy(alpha = 0.14f), CircleShape)
+                                        .background(color = myColors.surface, shape = CircleShape)
+                                        .silentClickable {
+                                            component.setIsShowingSearch(false)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    com.neo.downloader.shared.util.ui.widget.MyIcon(
+                                        icon = com.neo.downloader.shared.util.ui.icon.MyIcons.close,
+                                        contentDescription = "Close search",
+                                        modifier = Modifier.size(20.dp),
+                                        tint = myColors.onSurface,
+                                    )
+                                }
+                            }
+                        } else {
+                            androidx.compose.foundation.layout.Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+                            ) {
+                                Column {
+                                    com.neo.downloader.shared.ui.widget.Text(
+                                        text = "Neo",
+                                        fontSize = androidx.compose.ui.unit.TextUnit(24f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                                        color = myColors.onBackground,
+                                        maxLines = 1,
+                                    )
+                                    com.neo.downloader.shared.ui.widget.Text(
+                                        text = if (activeCount > 0) {
+                                            "$activeCount active · ${downloadList.size} total"
+                                        } else {
+                                            "${downloadList.size} in library"
+                                        },
+                                        fontSize = androidx.compose.ui.unit.TextUnit(11f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                        color = if (activeCount > 0) myColors.primary else myColors.onBackground.copy(alpha = 0.58f),
+                                        maxLines = 1,
+                                    )
+                                }
+                                androidx.compose.foundation.layout.Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val borderColor = myColors.onSurface.copy(alpha = 0.14f)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .border(1.dp, borderColor, CircleShape)
+                                            .background(color = myColors.surface, shape = CircleShape)
+                                            .silentClickable {
+                                                component.setIsShowingSearch(true)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        com.neo.downloader.shared.util.ui.widget.MyIcon(
+                                            icon = com.neo.downloader.shared.util.ui.icon.MyIcons.search,
+                                            contentDescription = "Search",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = myColors.onSurface,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .border(1.dp, borderColor, CircleShape)
+                                            .background(color = myColors.surface, shape = CircleShape)
+                                            .silentClickable {
+                                                component.setIsSortMenuShowing(!component.isSortMenuShowing.value)
+                                            },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        com.neo.downloader.shared.util.ui.widget.MyIcon(
+                                            icon = com.neo.downloader.shared.util.ui.icon.MyIcons.sortDown,
+                                            contentDescription = "Sort",
+                                            modifier = Modifier.size(20.dp),
+                                            tint = myColors.onSurface,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 )
             },
             footer = {
@@ -221,6 +332,8 @@ fun HomePage(component: HomeComponent) {
                         modifier = Modifier
                             .weight(1f),
                         contentPadding = params.paddingValues,
+                        onAddLinkClick = { component.openEnterNewURLWindow() },
+                        onOpenBrowserClick = { component.openBrowser() },
                     )
                 }
                 AnimatedVisibility(

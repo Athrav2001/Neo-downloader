@@ -95,7 +95,7 @@ fun RenderDownloadItem(
     fileIconProvider: FileIconProvider,
     modifier: Modifier
 ) {
-    val shape = myShapes.defaultRounded
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(26.dp)
     Row(
         modifier
     ) {
@@ -149,37 +149,95 @@ fun RenderDownloadItem(
                                 onValueChange = { onLongClick() },
                                 size = 18.dp,
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                         }
                     }
-                    RenderFileIcon(
-                        downloadItem = downloadItem,
-                        fileIconProvider = fileIconProvider,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            downloadItem.name,
-                            maxLines = 1,
+                    val status = downloadItem.statusOrFinished()
+                    val stageLabel = (status as? DownloadJobStatus.PreparingFile)?.label
+                    val isAudioPrep = stageLabel?.contains("audio", ignoreCase = true) == true
+                    val isMerging = status is DownloadJobStatus.PreparingFile && !isAudioPrep
+                    val isError = status is DownloadJobStatus.Canceled && !ExceptionUtils.isNormalCancellation(status.e)
+                    val isPausedOrIdle = status is DownloadJobStatus.IDLE ||
+                        (status is DownloadJobStatus.Canceled && ExceptionUtils.isNormalCancellation(status.e))
+
+                    val pillColor: Color = when {
+                        status is DownloadJobStatus.Finished -> myColors.success
+                        isError -> myColors.error
+                        isAudioPrep -> myColors.warning
+                        isMerging -> myColors.secondary
+                        status is DownloadJobStatus.Retrying -> myColors.warning
+                        isPausedOrIdle -> myColors.onSurface / 0.55f
+                        else -> myColors.primary
+                    }
+                    val pillText: String = when {
+                        status is DownloadJobStatus.Finished -> "Saved"
+                        isError -> "Error"
+                        isAudioPrep -> "Audio"
+                        isMerging -> "Merging"
+                        status is DownloadJobStatus.Retrying -> "Retry"
+                        isPausedOrIdle -> "Paused"
+                        downloadItem is ProcessingDownloadItemState -> "${(downloadItem.percent ?: 0).coerceIn(0, 100)}%"
+                        else -> "DL"
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                            .background(pillColor.copy(alpha = if (myColors.isLight) 0.12f else 0.16f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        RenderFileIcon(
+                            downloadItem = downloadItem,
+                            fileIconProvider = fileIconProvider,
                         )
-                        Spacer(Modifier.height(8.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RenderProgressBar(
-                                downloadItem, Modifier
-                                    .weight(1f)
-                                    .height(PROGRESS_HEIGHT.dp)
+                            Text(
+                                downloadItem.name,
+                                maxLines = 1,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
                             )
-                            if (downloadItem is ProcessingDownloadItemState) {
-                                Spacer(Modifier.width(2.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(999.dp))
+                                    .background(pillColor.copy(alpha = if (myColors.isLight) 0.14f else 0.18f))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                            ) {
+                                Text(
+                                    text = pillText,
+                                    fontSize = myTextSizes.xs,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                    color = pillColor,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        RenderSubTexts(downloadItem)
+                        if (downloadItem is ProcessingDownloadItemState) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RenderProgressBar(
+                                    downloadItem, Modifier
+                                        .weight(1f)
+                                        .height(PROGRESS_HEIGHT.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
                                 RenderProgressLight(downloadItem)
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                RenderSubTexts(downloadItem)
             }
         }
     }

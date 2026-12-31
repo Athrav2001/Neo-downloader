@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Inverted for pure black #000000 background: grey back squircle -->
+    <path
+        android:fillColor="#737378"
+        android:pathData="M43,27 L65,27 C73.5,27 78,31.5 78,40 L78,56 C78,64.5 73.5,69 65,69 L43,69 C34.5,69 30,64.5 30,56 L30,40 C30,31.5 34.5,27 43,27 Z" />
+    <!-- Inverted front squircle: crisp white -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M42,36 L66,36 C74.5,36 79,40.5 79,49 L79,68 C79,76.5 74.5,81 66,81 L42,81 C33.5,81 29,76.5 29,68 L29,49 C29,40.5 33.5,36 42,36 Z" />
+    <!-- Downward arrow shaft + head: pure black -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,48 L54,68 M45,59 L54,68 L63,59"
+        android:strokeColor="#000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.2" />
+</vector>

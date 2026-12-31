@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outlined Saturn planet + tilted orbit ring (purple #6D28D9) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M71.5,41.2 C66.2,34.4 56.5,31.2 47.4,33.7 C34.8,37.2 27.6,50.3 31.1,62.9 C31.9,65.7 33.2,68.2 34.8,70.4"
+        android:strokeColor="#6D28D9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42.8,76.8 C48.4,79.9 55.3,80.9 62.0,79.0 C74.6,75.5 81.8,62.4 78.3,49.8 C77.6,47.3 76.5,45.0 75.1,43.0"
+        android:strokeColor="#6D28D9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M70.8,35.6 C76.6,32.5 81.2,32.8 82.6,35.8 C85.1,41.2 74.6,54.1 59.0,64.8 C43.4,75.5 28.8,79.9 26.2,74.5 C25.2,72.4 26.4,69.5 29.2,66.2"
+        android:strokeColor="#6D28D9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.0" />
+    <!-- Orange inner highlight arc (#F97316) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M42.0,45.5 C37.8,50.8 37.0,57.8 39.2,63.5"
+        android:strokeColor="#F97316"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.8" />
+</vector>

@@ -1644,18 +1644,30 @@ fun AddressBar(
                 onRequestAddBookmark = onRequestAddBookmark,
             )
         }
-        Spacer(Modifier.height(mySpacings.mediumSpace))
+        Spacer(Modifier.height(10.dp))
+        val navPillShape = RoundedCornerShape(999.dp)
         Row(
-            Modifier.fillMaxWidth(),
+            Modifier
+                .fillMaxWidth()
+                .clip(navPillShape)
+                .border(
+                    1.dp,
+                    if (myColors.isLight) myColors.onSurface / 0.12f else myColors.primary / 0.24f,
+                    navPillShape,
+                )
+                .background(myColors.background.copy(alpha = 0.72f))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BrowserBottomBarSlot {
                 Box(
                     modifier = Modifier
+                        .size(48.dp)
+                        .clip(navPillShape)
                         .clickable {
                             browserComponent.goHome()
-                        }
-                        .padding(12.dp)
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_browser_home_nav),
@@ -1668,8 +1680,9 @@ fun AddressBar(
             BrowserBottomBarSlot {
                 Box(
                     modifier = Modifier
-                        .clickable { isTabListVisible = !isTabListVisible }
-                        .padding(12.dp),
+                        .size(48.dp)
+                        .clip(navPillShape)
+                        .clickable { isTabListVisible = !isTabListVisible },
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
@@ -1685,7 +1698,7 @@ fun AddressBar(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 1.dp, end = 1.dp),
+                            .padding(top = 6.dp, end = 6.dp),
                     )
                 }
             }
@@ -1748,6 +1761,20 @@ private fun isHomeLikeUrl(url: String?): Boolean {
     if (normalized.startsWith("about:blank", ignoreCase = true)) return true
     val host = runCatching { URI(normalized).host?.lowercase(Locale.US).orEmpty() }.getOrDefault("")
     return host == "google.com" || host == "www.google.com"
+}
+
+private fun isBrowserRootHomeUrl(url: String?): Boolean {
+    if (url.isNullOrBlank()) return true
+    val normalized = url.trim()
+    if (normalized.startsWith("about:blank", ignoreCase = true)) return true
+    val parsed = runCatching { URI(normalized) }.getOrNull() ?: return false
+    val host = parsed.host?.lowercase(Locale.US).orEmpty()
+    if (host != "google.com" && host != "www.google.com") return false
+    val path = parsed.path.orEmpty()
+    val query = parsed.rawQuery.orEmpty()
+    // Keep Google search results navigable back to Browser Home.
+    if (path.startsWith("/search", ignoreCase = true) || query.contains("q=")) return false
+    return path.isEmpty() || path == "/"
 }
 
 @Composable
@@ -1955,17 +1982,23 @@ fun AddressField(
             },
         )
     } else {
+        val pillShape = RoundedCornerShape(999.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(mySpacings.thumbSize)
-                .clip(myShapes.defaultRounded)
-                .background(myColors.onSurface / 0.05f)
+                .heightIn(min = 48.dp)
+                .clip(pillShape)
+                .border(
+                    1.dp,
+                    if (myColors.isLight) myColors.onSurface / 0.12f else myColors.primary / 0.30f,
+                    pillShape,
+                )
+                .background(myColors.background)
                 .clickable {
                     isEditing = true
                 }
-                .padding(horizontal = 16.dp)
-                .padding(vertical = 8.dp),
+                .padding(horizontal = 18.dp)
+                .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (currentPageIcon != null) {
