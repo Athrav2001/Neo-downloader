@@ -208,7 +208,7 @@ class NDMWebViewClient(
     private var currentPageUrl: String? = null
 
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-        if (request == null) return super.shouldInterceptRequest(view, request)
+        if (request == null) return null
         val requestUrlString = request.url?.toString().orEmpty()
         if (isAdBlockEnabled()) {
             if (request.isForMainFrame) {
